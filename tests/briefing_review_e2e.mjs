@@ -102,6 +102,9 @@ function fixtureItems() {
     t("Draft reviewer response", "asks", "asked for Friday; reviewer 2 wants the extra control experiment and a " +
       "rewritten methods paragraph covering the imaging pipeline, normalisation and statistics in more detail than before",
       { section_title: "Principal asks" }),
+    { id: "item:2026-11-12:asks:5e5e5e5e", section: "asks", section_title: "Principal asks", kind: "item",
+      text: "Lee Okafor asked you to give the March seminar. Accept, or decline?", sensitivity: "normal",
+      actions: ["accept", "decline", "keep"], labels: { decline: "Not this year" }, propose: "accept" },
   ];
 }
 
@@ -194,7 +197,8 @@ async function main() {
       check("each row's first pill is its kind's first default ('Do it')",
         await page.$$eval("#review-root .rv-row", (rows) => rows.every((r) => {
           const it = window.__REVIEW__.items.find((x) => x.id === r.getAttribute("data-id"));
-          return r.querySelector(".rv-pill").getAttribute("data-action") === "do";
+          const first = it.labels ? it.actions[0] : "do";
+          return r.querySelector(".rv-pill").getAttribute("data-action") === first;
         })));
       const link = await page.$eval(`${row(1)} .rv-text a`, (a) => a.href);
       check("wikilinks link to the site with the slug rule", link === `${SITE}/Ops/Tasks/Send-revised-budget-to-Dana`, link);
@@ -202,6 +206,15 @@ async function main() {
       check("' - ' becomes '---' in slugs", link13.includes("Paper---Okafor-2026-single-cell-atlas"), link13);
       check("bold / code / italic rendered", (await page.$(`${row(5)} strong`)) && (await page.$(`${row(6)} code`)) && (await page.$(`${row(23)} em`)));
       check("also-in tag shown", (await page.textContent(`${row(1)} .rv-tag`)).includes("§3"));
+      check("item column holds the linked title", (await page.textContent(`${row(1)} .rv-item a`)) === "Send revised budget to Dana");
+      check("context column holds the rest of the line", (await page.textContent(`${row(1)} .rv-ctx`)).startsWith("status: in_progress"));
+      const last = items.length;
+      check("a trailing question is split into the question column",
+        (await page.textContent(`${row(last)} .rv-ask .rv-text`)) === "Accept, or decline?"
+        && (await page.textContent(`${row(last)} .rv-item`)).includes("Lee Okafor asked you to give the March seminar."));
+      check("row labels replace pill labels", (await page.textContent(`${row(last)} .rv-pill[data-action="decline"]`)).includes("Not this year"));
+      check("the proposed answer is highlighted and named", (await page.getAttribute(`${row(last)} .rv-propose`, "data-action")) === "accept"
+        && (await page.textContent(`${row(last)} .rv-suggest`)).includes("Accept"));
       check("detail line shown", (await page.textContent(`${row(1)} .rv-detail`)).includes("signal: you emailed Dana"));
       check("group label rendered", (await page.$$eval("#review-root .rv-group", (g) => g.map((x) => x.textContent))).includes("Lab logistics"));
 

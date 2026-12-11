@@ -70,7 +70,7 @@ holds one entry per actionable list item in § 0 and §§ 3–11 (plus a princip
 scripts/briefing_review.py id`), `section`, `kind`, `text`. Optional:
 `section_title`, `label`, `group`, `target`, `detail`, `status`, `due`, `signal`, `threads`,
 `sensitivity` (inherited from the target; default `private`), `also_in`, `carried_from`,
-`previous`, `actions`, `labels` and `propose` (the row's own answer pills, their wording, and the suggested one). An optional top-level `context` object
+`previous`, `ask` (the question the line puts to the user), `actions`, `labels` and `propose` (the row's own answer pills, their wording, and the suggested one). An optional top-level `context` object
 feeds the review form's read-only Today header: `summary`, `summary_sensitivity`, `outcomes`
 (`text`, `target`, `item_ids`, `starter`, `sensitivity`), `calendar` (today only: `start`/`end`
 `HH:MM` or `all_day`, `title`, `prep`, `people`, `target`, `sensitivity`), `calendar_note`, and
