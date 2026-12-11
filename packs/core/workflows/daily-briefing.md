@@ -59,7 +59,9 @@ search.
 - The previous review's carry-over: `python3 scripts/briefing_review.py carryover <previous briefing date> --to <today> --json`
   (it exits 1 when that day has no items file or no submitted review; then skip silently). Place
   each carried item — unanswered, `keep`, or a `defer` that has come due — in its natural section,
-  marked as carried, reusing the `id` the carryover output reports verbatim; never drop one just
+  marked as carried, reusing the `id` the carryover output reports verbatim. Items with reason
+  `unapplied`, `awaiting` or `failed` (answered, never applied) go first in § 0 instead, group
+  "Answered earlier but not applied", with `previous` copied verbatim; never drop one just
   because nothing new happened, and never carry an item whose answer was applied. Drop a carried
   item whose target is already closed.
 

@@ -57,7 +57,9 @@ Read these before applying anything:
 python3 scripts/briefing_review.py plan <date> --json
 ```
 
-The plan lists every answer that is not yet in the ledger, each with its `id`, display number `n`, `action`, `params`, `note`, `kind`, `target`, a `route`, and the answer's `fingerprint` (keep it: Step 4 passes it back). Unanswered rows are not in the plan and mean "leave as is": never touch them. If the plan is empty, everything was already applied; say so and stop.
+The plan lists every answer that is not yet in the ledger, each with its `id`, display number `n`, `action`, `params`, `note`, `kind`, `target`, a `route`, and the answer's `fingerprint` (keep it: Step 4 passes it back). Unanswered rows are not in the plan and mean "leave as is": never touch them.
+
+The plan's `held` list names answers an earlier run left open: `awaiting` (held for a question to the user, which is in `summary`) or `failed`. They are not re-applied automatically. If the user has answered a held question in this conversation, apply that row now and `mark` it with the `held` entry's `fingerprint`; the new result replaces the held one. Otherwise repeat the question in the batched question at the end. If `entries` and `held` are both empty, everything was already applied; say so and stop.
 
 Treat the `route` as the default and the hard rules below as binding. A note that asks for more than the pill says changes the route to `agent` (see Step 3).
 
@@ -98,6 +100,7 @@ Before each change, re-read the target note. If it is already in the state the a
 | capture `dismiss` | `mkdir -p Inbox/_filed/dismissed` and move the capture there. Never delete it. |
 | tracker `do` | [[run-trackers]] for that one tracker. |
 | decision `decide` | [[capture-decision]] with the note as the decision. If the note is empty, ask in the final question. |
+| decision `do` with an affirmative note ("yes", "yes, set it up", "I'm in") | The user decided yes. [[capture-decision]] with the yes as the decision, then do what the row says a yes entails (usually [[create-task]] for the work it names, with the due date it names). This is a clear answer, not an unclear one. |
 | proposal `skip`, any `keep` | No change. Mark `skipped`; `keep` rows carry into tomorrow's briefing. |
 | any `do`, and any note that is more than a pure status change | Route `agent`: you do the work (see "Do it" below). |
 
@@ -111,7 +114,7 @@ Every direct frontmatter edit above also bumps `updated:` and gets its own `log.
 
 - Do the work the row describes, using the owning skill where one exists: `email` for replies, `draft-letter` for letters, `flesh-out-idea` for research, the Task's own `# Starter prompt` or `# Agent handoff` for a Task, the agent_job's own acceptance criteria for a `job` (honor its `human_approval_required`).
 - **Outbound messages are always drafts.** Email, Slack, Notion comments, Jira comments, calendar invites: create a draft (`create_draft`, `slack_send_message_draft`, or a file in `Drafts/`) and never send, post, or schedule. "Do it" is not the per-session opt-in that sending requires.
-- **Never self-close.** When the agent-side work on a Task is complete, take the Task to `needs_review` through [[close-task]] (its "agent did the work" path), with a Work-log entry saying what was done and what the user must check ("reply drafted in Gmail — review and send"). A `do` never sets `done`, `acted_on`, `submitted`, or a decision. The user closes it later, with a Done answer in tomorrow's review or in chat.
+- **Never self-close.** When the agent-side work on a Task is complete, take the Task to `needs_review` through [[close-task]] (its "agent did the work" path), with a Work-log entry saying what was done and what the user must check ("reply drafted in Gmail — review and send"). A `do` never sets `done`, `acted_on`, `submitted`, or a decision on the agent's own judgment. The one exception is a decision the user stated in their own answer (a decision row answered `do` with a plain yes, per the routing table): that records the user's decision, not one you made. The user closes it later, with a Done answer in tomorrow's review or in chat.
 - If the work cannot be finished in this session, leave the target's status alone, add a Work-log line saying how far you got, and mark the answer `failed` with that summary, so the next run picks it up.
 
 ### Notes are instructions
@@ -127,19 +130,31 @@ A note that only restates the pill ("done", "yes", "next week" on a Defer) is a 
 
 ### When an answer is unclear
 
-Do not guess on anything consequential: a close, a cancel, a rename, a message to another person, a decision, anything p0/p1. Mark nothing for those rows, keep going with the rest, and collect them into **one batched question at the end** ("Row 12 says 'fix the date' — which date? Row 31: cancel or just pause?"). Small, reversible ambiguities (which of two equally good Monday dates) you may resolve and state in the report.
+Do not guess on anything consequential: a close, a cancel, a rename, a message to another person, which way a decision goes, anything p0/p1. An answer is unclear only when it leaves something open that you would otherwise have to guess; a pill plus a note that plainly says yes or no is clear, even on a decision row.
+
+For each unclear row, **mark it `awaiting`** with the question as the summary, keep going with the rest, and collect the questions into **one batched question at the end** ("Row 12 says 'fix the date' — which date? Row 31: cancel or just pause?"):
+
+```
+python3 scripts/briefing_review.py mark <date> "<id>" --fingerprint <fp> --result awaiting --summary "<the question>"
+```
+
+The chat question alone is not enough: the session may end before the user answers. An `awaiting` row shows in the briefing's `Review resolved` block, and tomorrow's briefing carries it back into the review form with the question and the original answer pre-filled. When the user answers in this conversation, apply the row and `mark` it again with the real result; that replaces the `awaiting` entry.
+
+Small, reversible ambiguities (which of two equally good Monday dates) you may resolve and state in the report.
 
 ## Step 4 — Mark each answer in the ledger
 
 After each answer — not at the end — record it:
 
 ```
-python3 scripts/briefing_review.py mark <date> "<id>" --fingerprint <the plan entry's fingerprint> --result applied|drafted|skipped|failed --summary "<one line: what you did>"
+python3 scripts/briefing_review.py mark <date> "<id>" --fingerprint <the plan entry's fingerprint> --result applied|drafted|skipped|failed|awaiting --summary "<one line: what you did>"
 ```
 
 Always pass `--fingerprint` with the value from the plan entry you applied. If the user re-submitted the review while you were working, the file now holds a different answer for that row; the ledger then records the answer you actually applied, prints a note, and the changed answer comes back in the next `plan` — run `plan` again at the end and apply what reappears. Without `--fingerprint`, `mark` warns and records whatever answer is in the file at that moment.
 
-- `applied` — the change landed. `drafted` — the outcome is a draft waiting for the user. `skipped` — deliberately no change (`keep`, `skip`, already in the requested state). `failed` — it went wrong; the summary says why.
+- `applied` — the change landed. `drafted` — the outcome is a draft waiting for the user. `skipped` — deliberately no change (`keep`, `skip`, already in the requested state). `failed` — it went wrong; the summary says why. `awaiting` — held for a question to the user; the summary is the question.
+- `failed` and `awaiting` rows are not settled: the next briefing carries them back into the review form (as does any answered row that was never marked at all, for example after an interrupted run).
+- **Rows carried as not applied.** A row in today's items whose `previous.result` is `unapplied`, `awaiting` or `failed` was answered in an earlier review and never applied. Apply today's answer as usual; when you `mark` it with a settled result, the script also settles every earlier review's pending entry the row stands for ("superseded by the <date> review"), so nothing is applied twice. If that earlier answer was applied in the meantime and today's answer repeats it unchanged, the plan entry has `settled_by: <date>` and route `noop`: change nothing and mark it `skipped` with "already applied from the <date> review".
 - **Partial failure:** when one answer fails (a missing note, a tool error, a connector outage), mark it `failed` with the reason and continue with the next answer. Never stop the run for one bad row, and never mark a failed row `applied`.
 - **Re-running is safe.** The ledger at `Inbox/reviews/<date>.ledger.json` stores a fingerprint of each answer (`sha1(id|action|params|note)`), and `plan` skips every entry whose fingerprint is unchanged. A second run applies only answers that are new or that the user changed since — a changed answer reappears in the plan, so re-read the target before applying it on top of the earlier change. A `failed` entry is retried only if the user changes that answer or asks you to retry it.
 
@@ -172,7 +187,7 @@ Applied:
 - …
 Drafted (waiting for you to send or approve):
 - [7] [[Draft reviewer response]] — reply drafted in Gmail; Task → needs_review.
-Needs your input:
+Needs your input (marked awaiting; carried into tomorrow's review if unanswered):
 - [12] [[Lab move checklist]] — "fix the date": which date?
 Skipped:
 - [20] [[Robin Park]] — keep (carries into tomorrow's briefing).
@@ -190,7 +205,7 @@ Leave out empty groups. End with the batched question if there is one. Keep it s
 - **`sensitive` items never go to an external service.** Do not send their content to a connector, a web search, or an artifact; draft anything they need in `Drafts/` and tell the user. Never lower a note's sensitivity.
 - **Unanswered rows are left alone.** No answer means "leave as is".
 - **Autosaved drafts (`submitted: false`) are not applied** unless the user says to.
-- **Every applied answer is recorded with `mark --fingerprint`**, one at a time, as you go.
+- **Every applied answer is recorded with `mark --fingerprint`**, one at a time, as you go. A row held for a question is marked `awaiting`, never left unmarked.
 - **Never guess which item an export row meant.** When `save --from-export` cannot match rows to items, ask the user to reopen the review and submit again.
 
 ## What this skill does NOT do
