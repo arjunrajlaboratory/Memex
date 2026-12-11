@@ -276,16 +276,25 @@
     let ask = typeof item.ask === "string" ? item.ask.trim() : "";
     if (ask) {
       if (text.slice(-ask.length) === ask) text = text.slice(0, -ask.length).trim();
-    } else if (/\?$/.test(text)) {
-      const cut = lastBreak(text, text.length - 1);
+    } else if (/\?(?:\*\*|\*|_)?$/.test(text)) {
+      // A trailing question, possibly in emphasis ("**Close it?**"): cut before its opening marker.
+      const close = (/(\*\*|\*|_)$/.exec(text) || [""])[0];
+      let qEnd = text.length - 1 - close.length;
+      if (close) {
+        const open = text.lastIndexOf(close, qEnd - 1);
+        if (open === 0 || (open > 0 && /\s/.test(text[open - 1]))) qEnd = open;
+      }
+      const cut = lastBreak(text, qEnd);
       ask = (cut >= 0 ? text.slice(cut) : text).trim();
       text = cut >= 0 ? text.slice(0, cut).trim() : "";
     }
     let title = "", context = text, whole = false;
-    const lead = /^(?:\*\*)?(\[\[[^\[\]]+?\]\]|`[^`]+`)(?:\*\*)?/.exec(text);
+    let lead = /^(\*\*)?(\[\[[^\[\]]+?\]\]|`[^`]+`)(\*\*)?/.exec(text);
+    // "**[[Alpha]] needs review**": the link sits inside a longer bold span; keep it whole.
+    if (lead && !!lead[1] !== !!lead[3]) lead = null;
     if (lead) {
       title = lead[0];
-      context = text.slice(lead[0].length).replace(/^\s*(?:\u2014|-|:|,)\s*/, "");
+      context = text.slice(lead[0].length).replace(/^\s*(?:\u2014|:|,|-(?=\s))\s*/, "");
     } else if (text) {
       const spans = tokenSpans(text);
       const firstOutside = function (re) {

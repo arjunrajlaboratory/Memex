@@ -2127,15 +2127,16 @@ def _strictest(values):
 
 
 def row_chunks(item):
-    """The Markdown strings a row shows: its text, pill labels and detail lines."""
+    """The Markdown strings a row shows: its text, question, pill labels and detail lines."""
     labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
-    chunks = [item.get("text", "")] + list(labels.values()) + list(item.get("detail") or [])
+    ask = item.get("ask") if isinstance(item.get("ask"), str) else ""
+    chunks = [item.get("text", ""), ask] + list(labels.values()) + list(item.get("detail") or [])
     return [c for c in chunks if isinstance(c, str)]
 
 
 def effective_sensitivity(item, index):
     """Strictest of the item's own `sensitivity`, its target note's frontmatter, and
-    every note wikilinked from its text, pill labels or detail that resolves. Unknown -> private.
+    every note wikilinked from its text, question, pill labels or detail that resolves. Unknown -> private.
     The agent-written value is never trusted on its own."""
     values = [item.get("sensitivity")]
     target = item.get("target")

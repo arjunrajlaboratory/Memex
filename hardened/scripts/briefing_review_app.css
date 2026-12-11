@@ -431,7 +431,10 @@ body {
   color: var(--rv-text);
   font-size: 12.5px;
   line-height: 1.5;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
   cursor: pointer;
   user-select: none;
 }

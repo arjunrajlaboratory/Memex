@@ -498,6 +498,10 @@ class TestRowActions(VaultCase):
         self.assertIn("ask", br.PAYLOAD_FIELDS)
         kept, _ = br.redact_items([ok], "titles")
         self.assertNotIn("ask", kept[0])  # title-only rows never show the question's wording
+        (self.vault / "Atlas/People").mkdir(parents=True, exist_ok=True)
+        (self.vault / "Atlas/People/Robin Park.md").write_text("---\ntype: person\nsensitivity: sensitive\n---\n")
+        q = item("item:x", kind="item", text="Seminar invite.", ask="Ask [[Robin Park]] first?", sensitivity="normal")
+        self.assertEqual(br.effective_sensitivity(q, br.NoteIndex(self.vault)), "sensitive")
 
     def test_extra_actions_only_where_allowed(self):
         bad = item("task:Ops/Tasks/Alpha", actions=["yes", "no"])
