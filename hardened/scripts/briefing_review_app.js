@@ -617,7 +617,8 @@
     const when = base && d && (base - d) === 86400000 ? "yesterday" : (prev.date ? fmtDay(prev.date) : "earlier");
     const p = prev.params || {};
     const shown = p.date ? fmtNear(p.date) : (p.date_raw || p.who || p.title || "");
-    return when + ": " + prev.action.toUpperCase() + (shown ? " " + ARROW + " " + shown : "");
+    const pending = { unapplied: " (not applied)", awaiting: " (awaiting your answer)", failed: " (failed)" }[prev.result] || "";
+    return when + ": " + prev.action.toUpperCase() + (shown ? " " + ARROW + " " + shown : "") + pending;
   }
 
   function renderBody() {

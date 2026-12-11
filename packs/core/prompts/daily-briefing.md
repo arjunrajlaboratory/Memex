@@ -71,7 +71,10 @@ Gather the following inputs (read only what exists; skip gracefully if absent):
 11. Previous review carry-over — `python3 scripts/briefing_review.py carryover <previous briefing date> --to {{date}} --json`
     (it exits 1 when that day has no items file or no submitted review; then skip silently). Put
     each carried item — unanswered, `keep`, or a `defer` that has come due — in its natural
-    section, marked as carried, with the `id` the output reports. Do not drop one just
+    section, marked as carried, with the `id` the output reports. Items with reason `unapplied`,
+    `awaiting` or `failed` were answered but never applied: put them first in § 0, group
+    "Answered earlier but not applied", restating the original answer (and, for `awaiting`, the
+    open question in `previous.summary`), with `previous` copied verbatim. Do not drop one just
     because nothing new happened; do not carry items whose answers were applied; drop a carried item
     whose target is already closed.
 

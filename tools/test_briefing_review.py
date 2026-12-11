@@ -166,6 +166,15 @@ class VaultCase(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         return json.loads(br.answers_path(self.vault, DATE).read_text())
 
+    def mark_all(self, date=DATE, result="applied", skip=()):
+        """Record every saved answer for `date` in the ledger, as apply-review would."""
+        plan = json.loads(self.run_cli("plan", date, "--json").stdout)
+        for e in plan["entries"]:
+            if e["id"] in skip:
+                continue
+            res = self.run_cli("mark", date, e["id"], "--result", result, "--fingerprint", e["fingerprint"])
+            self.assertEqual(res.returncode, 0, res.stderr)
+
 
 class TestDates(unittest.TestCase):
     BASE = br.dt.date(2026, 11, 12)
@@ -564,6 +573,7 @@ class TestCarryover(VaultCase):
             {"id": "capture:Inbox/memo", "action": "dismiss"},
             {"id": "decision:Atlas/Decisions/Vendor", "action": None, "note": "ask the team"},
         ])
+        self.mark_all()
         res = self.run_cli("carryover", DATE, "--json")
         self.assertEqual(res.returncode, 0, res.stderr)
         doc = json.loads(res.stdout)
@@ -588,21 +598,28 @@ class TestCarryover(VaultCase):
         self.assertEqual(br.validate_items(nxt), [])
 
 
-class TestCarryoverDeferrals(VaultCase):
-    """A deferral past the next day is carried when it comes due, not lost."""
+class ReviewDaysCase(VaultCase):
+    """Helpers for multi-day reviews."""
 
-    def review(self, date, items, answers):
+    def review(self, date, items, answers, applied=True):
         doc = {"schema": br.ITEMS_SCHEMA, "date": date, "items": copy.deepcopy(items)}
         (self.vault / "Ops" / "Briefings" / f"{date}.md").write_text(f"# {date}\n", encoding="utf-8")
         br.items_path(self.vault, date).write_text(json.dumps(doc), encoding="utf-8")
         ans = {"schema": br.ANSWERS_SCHEMA, "date": date, "answers": answers}
         res = self.run_cli("save", date, stdin=json.dumps(ans))
         self.assertEqual(res.returncode, 0, res.stderr)
+        if applied:
+            self.mark_all(date)
 
     def carried(self, date):
         res = self.run_cli("carryover", date, "--json")
         self.assertEqual(res.returncode, 0, res.stderr)
         return {c["id"]: c for c in json.loads(res.stdout)["carry"]}
+
+
+
+class TestCarryoverDeferrals(ReviewDaysCase):
+    """A deferral past the next day is carried when it comes due, not lost."""
 
     def test_target_less_deferral_comes_back_when_due(self):
         loose = item("proposal:2026-11-12:7:abcdef12", kind="proposal", section="7", text="Write up the timeline")
@@ -648,6 +665,88 @@ class TestCarryoverDeferrals(VaultCase):
         self.review("2026-11-13", [fu], [{"id": fu["id"], "action": "done"}])
         self.assertNotIn(fu["id"], self.carried("2026-11-13"))
 
+
+
+class TestCarryoverUnapplied(ReviewDaysCase):
+    """Answered rows the ledger does not settle come back (issue #62)."""
+
+    def test_unapplied_awaiting_failed_are_carried(self):
+        dec = item("decision:Atlas/Decisions/Co-I", kind="decision", section="11", target="Atlas/Decisions/Co-I.md",
+                   text="[[Co-I]] — join the grant as co-I? If yes, create the task")
+        a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
+        b = item("task:Ops/Tasks/Beta", target="Ops/Tasks/Beta.md")
+        c = item("task:Ops/Tasks/Gamma", target="Ops/Tasks/Gamma.md")
+        d = item("task:Ops/Tasks/Delta", target="Ops/Tasks/Delta.md")
+        answers = [{"id": dec["id"], "action": "do", "note": "yes I will and set everything up"},
+                   {"id": a["id"], "action": "done"}, {"id": b["id"], "action": "cancel"},
+                   {"id": c["id"], "action": "done"}, {"id": d["id"], "action": None, "note": "ask Sam"}]
+        self.review(DATE, [dec, a, b, c, d], answers, applied=False)
+        plan = json.loads(self.run_cli("plan", DATE, "--json").stdout)
+        fp = {e["id"]: e["fingerprint"] for e in plan["entries"]}
+        mark = lambda i, r, summ="": self.run_cli("mark", DATE, i, "--result", r, "--fingerprint", fp[i], "--summary", summ)
+        self.assertEqual(mark(dec["id"], "awaiting", "create the letter task now?").returncode, 0)
+        self.assertEqual(mark(a["id"], "applied").returncode, 0)
+        self.assertEqual(mark(b["id"], "failed", "close-task errored").returncode, 0)
+        # c and d: never marked (apply-review was interrupted)
+        got = self.carried(DATE)
+        self.assertEqual(got[dec["id"]]["reason"], "awaiting")
+        self.assertEqual(got[dec["id"]]["previous"]["summary"], "create the letter task now?")
+        self.assertEqual(got[dec["id"]]["previous"]["action"], "do")
+        self.assertEqual(got[dec["id"]]["previous"]["fingerprint"], fp[dec["id"]])
+        self.assertEqual(got[b["id"]]["reason"], "failed")
+        self.assertEqual(got[c["id"]]["reason"], "unapplied")
+        self.assertEqual(got[d["id"]]["reason"], "unapplied")
+        self.assertNotIn(a["id"], got)
+        # plan reports the held rows instead of counting them as applied
+        plan = json.loads(self.run_cli("plan", DATE, "--json").stdout)
+        self.assertEqual(plan["already_applied"], 1)
+        self.assertEqual({h["id"]: h["result"] for h in plan["held"]}, {dec["id"]: "awaiting", b["id"]: "failed"})
+        self.assertIn("awaiting your answer", self.run_cli("plan", DATE).stdout)
+        # carried items still validate as next-day items
+        nxt = {"schema": br.ITEMS_SCHEMA, "date": "2026-11-13",
+               "items": [{k: v for k, v in x.items() if k != "reason"} for x in got.values()]}
+        self.assertEqual(br.validate_items(nxt), [])
+
+    def test_changed_answer_after_apply_is_unapplied(self):
+        a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
+        self.review(DATE, [a], [{"id": a["id"], "action": "defer", "params": {"date": "2026-11-20"}}])
+        self.assertNotIn(a["id"], self.carried(DATE))
+        ans = {"schema": br.ANSWERS_SCHEMA, "date": DATE, "answers": [{"id": a["id"], "action": "cancel"}]}
+        self.assertEqual(self.run_cli("save", DATE, stdin=json.dumps(ans)).returncode, 0)
+        self.assertEqual(self.carried(DATE)[a["id"]]["reason"], "unapplied")
+
+    def test_settling_in_a_later_review_supersedes_the_old_answer(self):
+        a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
+        self.review("2026-11-12", [a], [{"id": a["id"], "action": "done"}], applied=False)
+        carried = self.carried("2026-11-12")[a["id"]]
+        self.assertEqual(carried["reason"], "unapplied")
+        nxt = {k: v for k, v in carried.items() if k != "reason"}
+        # Left unanswered on 11-13: still carried, still pointing at the 11-12 answer.
+        self.review("2026-11-13", [nxt], [], applied=False)
+        again = self.carried("2026-11-13")[a["id"]]
+        self.assertEqual(again["reason"], "unanswered")
+        self.assertEqual(again["previous"]["date"], "2026-11-12")
+        self.assertEqual(again["previous"]["result"], "unapplied")
+        # Answered and applied on 11-14: the 11-12 ledger is settled too.
+        self.review("2026-11-14", [{k: v for k, v in again.items() if k != "reason"}],
+                    [{"id": a["id"], "action": "done"}])
+        old = json.loads(self.run_cli("plan", "2026-11-12", "--json").stdout)
+        self.assertEqual(old["entries"], [])
+        led = br.load_ledger(self.vault, "2026-11-12")["entries"][a["id"]]
+        self.assertEqual(led["result"], "skipped")
+        self.assertIn("superseded by the 2026-11-14 review", led["summary"])
+        self.assertNotIn(a["id"], self.carried("2026-11-14"))
+
+    def test_lookback_finds_an_older_unapplied_review(self):
+        a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
+        b = item("task:Ops/Tasks/Beta", target="Ops/Tasks/Beta.md")
+        self.review("2026-11-10", [a], [{"id": a["id"], "action": "done"}], applied=False)
+        # 11-11 and 11-12 were generated by an older engine that did not carry it.
+        self.review("2026-11-11", [b], [{"id": b["id"], "action": "done"}])
+        self.review("2026-11-12", [b], [{"id": b["id"], "action": "done"}])
+        got = self.carried("2026-11-12")
+        self.assertEqual(got[a["id"]]["reason"], "unapplied")
+        self.assertEqual(got[a["id"]]["carried_from"], "2026-11-10")
 
 class TestPlanCustomActions(VaultCase):
     def test_foreign_action_refused_before_plan(self):
