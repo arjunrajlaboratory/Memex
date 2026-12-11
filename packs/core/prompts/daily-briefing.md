@@ -74,7 +74,7 @@ Gather the following inputs (read only what exists; skip gracefully if absent):
     section, marked as carried, with the `id` the output reports. Items with reason `unapplied`,
     `awaiting` or `failed` were answered but never applied: put them first in § 0, group
     "Answered earlier but not applied", restating the original answer (and, for `awaiting`, the
-    open question in `previous.summary`), with `previous` copied verbatim. Do not drop one just
+    open question in `held_summary`), labelled `A1`, `A2`, …, with `previous` copied verbatim. Do not drop one just
     because nothing new happened; do not carry items whose answers were applied; drop a carried item
     whose target is already closed.
 

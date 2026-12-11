@@ -593,7 +593,7 @@
     });
     const metaBits = [];
     if (item.carried_from) metaBits.push(h("span", { class: "rv-carried", text: "carried from " + fmtDay(item.carried_from) }));
-    if (item.previous && item.previous.action && ACTIONS[item.previous.action]) {
+    if (reusable(item)) {
       metaBits.push(h("button", { type: "button", tabindex: "-1", class: "rv-chip", title: "Reuse (" + (IS_MAC ? "\u2325" : "Alt") + "+R)",
         onclick: function () { reusePrevious(item.id); }, text: previousLabel(item.previous) }));
     }
@@ -612,13 +612,22 @@
     return r.row;
   }
 
+  // A previous answer the chip can restore: an action this row still offers, or, for an
+  // answer that was never applied, a note on its own.
+  function reusable(item) {
+    const prev = item && item.previous;
+    if (!prev) return false;
+    if (prev.action) return !!ACTIONS[prev.action] && (item.actions || []).indexOf(prev.action) >= 0;
+    return !!(prev.result && prev.note);
+  }
+
   function previousLabel(prev) {
     const base = isoToDate(DATE), d = isoToDate(prev.date);
     const when = base && d && (base - d) === 86400000 ? "yesterday" : (prev.date ? fmtDay(prev.date) : "earlier");
     const p = prev.params || {};
     const shown = p.date ? fmtNear(p.date) : (p.date_raw || p.who || p.title || "");
     const pending = { unapplied: " (not applied)", awaiting: " (awaiting your answer)", failed: " (failed)" }[prev.result] || "";
-    return when + ": " + prev.action.toUpperCase() + (shown ? " " + ARROW + " " + shown : "") + pending;
+    return when + ": " + (prev.action ? prev.action.toUpperCase() : "NOTE") + (shown ? " " + ARROW + " " + shown : "") + pending;
   }
 
   function renderBody() {
@@ -844,13 +853,18 @@
 
   function reusePrevious(id) {
     const item = BY_ID[id], prev = item && item.previous;
-    if (!prev || !prev.action || (item.actions || []).indexOf(prev.action) < 0) return;
+    if (!reusable(item)) return;
     setCurrent(id);
     const e = entry(id);
-    e.action = prev.action;
-    e.params = Object.assign({}, prev.params || {});
-    e.raw = e.params.date || e.params.date_raw || e.params.who || e.params.title || "";
-    refs[id].input.value = e.raw;
+    if (prev.action) {
+      e.action = prev.action;
+      e.params = Object.assign({}, prev.params || {});
+      e.raw = e.params.date || e.params.date_raw || e.params.who || e.params.title || "";
+      refs[id].input.value = e.raw;
+    }
+    // An answer that was never applied comes back whole: its note is part of the answer
+    // ("yes, set it up"). An empty note field only, so nothing typed today is overwritten.
+    if (prev.result && prev.note && !(e.note || "").trim()) e.note = prev.note;
     changed(id);
     refs[id].note.focus();
   }

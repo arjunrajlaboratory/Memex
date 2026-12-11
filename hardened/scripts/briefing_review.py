@@ -1482,6 +1482,9 @@ def build_plan(vault, date, include_draft=False):
         item = lookup.get(ans["id"], (ans.get("n"), {}))[1]
         kind = ans.get("kind") or item.get("kind", "item")
         route = route_for(kind, ans.get("action"), vault)
+        settled_by = _applied_earlier(vault, ans, item.get("previous"), date)
+        if settled_by:
+            route = "noop"
         entry = {
             "id": ans["id"], "n": ans.get("n"), "kind": kind, "action": ans.get("action"),
             "params": ans.get("params") or {}, "note": ans.get("note") or "",
@@ -1490,10 +1493,32 @@ def build_plan(vault, date, include_draft=False):
             "also": ["agent"] if ans.get("note") and route != "agent" else [],
             "fingerprint": fp, "changed": bool(prior),
         }
+        if settled_by:
+            entry["settled_by"] = settled_by
         plan.append(entry)
     return {"schema": PLAN_SCHEMA, "date": date, "answers_file": str(answers_path(vault, date)),
             "submitted": bool(answers_doc.get("submitted")), "already_applied": applied,
             "held": held, "entries": plan}
+
+
+def _applied_earlier(vault, ans, prev, date):
+    """The earlier review date that already applied this same answer, when the row was
+    carried as unapplied and the user re-submitted it unchanged; else None."""
+    if not isinstance(prev, dict) or prev.get("result") not in UNAPPLIED_REASONS:
+        return None
+    same = (ans.get("action") == prev.get("action") and (ans.get("params") or {}) == (prev.get("params") or {})
+            and (ans.get("note") or "") == (prev.get("note") or ""))
+    old = prev.get("date")
+    if not same or not isinstance(old, str) or parse_iso_date(old) is None or old >= date:
+        return None
+    try:
+        entry = load_ledger(vault, old)["entries"].get(ans["id"])
+    except ReviewError:
+        return None
+    if entry and entry.get("fingerprint") == prev.get("fingerprint") and entry.get("result") in SETTLED_RESULTS \
+            and "superseded by" not in (entry.get("summary") or ""):
+        return old
+    return None
 
 
 def format_plan(plan):
@@ -1510,6 +1535,8 @@ def format_plan(plan):
         act = (e["action"] or "note").upper() + (f"({shown})" if shown else "")
         also = " + agent (note)" if e["also"] else ""
         changed = " [changed]" if e["changed"] else ""
+        if e.get("settled_by"):
+            changed += f" [already applied from the {e['settled_by']} review]"
         lines.append(f"- [{e['n']}] {act} \u2192 {e['route']}{also}{changed} \u2014 "
                      f"{truncate_export(e['text'], 100)}")
         if e["note"]:
@@ -1561,35 +1588,50 @@ def mark_answer(vault, date, answer_id, result, summary="", planned_fp=None):
     return ledger_path(vault, date), notes
 
 
+def pending_links(prev):
+    """The earlier unapplied answers a carried row stands for, oldest first: its
+    `previous` (when that is pending) and the chain that answer was itself carried with."""
+    if not isinstance(prev, dict) or prev.get("result") not in UNAPPLIED_REASONS:
+        return []
+    links = [c for c in prev.get("chain") or [] if isinstance(c, dict)]
+    return links + [{"date": prev.get("date"), "fingerprint": prev.get("fingerprint")}]
+
+
 def _supersede_previous(vault, date, answer_id):
-    """When a row carried as unapplied is settled in a later review, settle the older
-    review's answer too, so `plan` and carryover for that date stop offering it.
-    Caller holds reviews_lock."""
+    """When a row carried as unapplied is settled in a later review, settle every earlier
+    review's pending answer it stands for, so `plan` and carryover for those dates stop
+    offering it. An entry recording a different (since edited and applied) answer is left
+    alone. Caller holds reviews_lock."""
     try:
         items_doc = load_items(vault, date, markdown_fallback=False)
     except ReviewError:
         return None
     item = next((i for i in items_doc["items"] if i.get("id") == answer_id), None)
-    prev = (item or {}).get("previous")
-    if not isinstance(prev, dict) or prev.get("result") not in UNAPPLIED_REASONS:
-        return None
-    old, fp = prev.get("date"), prev.get("fingerprint")
-    if not isinstance(old, str) or parse_iso_date(old) is None or old >= date or not isinstance(fp, str):
-        return None
-    try:
-        ledger = load_ledger(vault, old)
-    except ReviewError:
-        return None
-    current = ledger["entries"].get(answer_id)
-    if current and current.get("fingerprint") == fp and current.get("result") in SETTLED_RESULTS:
-        return None
-    ledger["entries"][answer_id] = {
-        "fingerprint": fp, "result": "skipped", "summary": f"superseded by the {date} review",
-        "at": now_iso(), "n": None, "action": prev.get("action"),
-        "params": prev.get("params") or {}, "note": prev.get("note") or "",
-        "text": (current or {}).get("text") or plain_text(item.get("text") or answer_id)}
-    atomic_write(ledger_path(vault, old), dump_json(ledger), new_mode=0o600)
-    return f"note: also settled the unapplied {old} answer for {answer_id!r} (superseded)"
+    settled = []
+    for link in pending_links((item or {}).get("previous")):
+        old, fp = link.get("date"), link.get("fingerprint")
+        if not isinstance(old, str) or parse_iso_date(old) is None or old >= date or not isinstance(fp, str):
+            continue
+        try:
+            ledger = load_ledger(vault, old)
+            answers = {a["id"]: a for a in load_answers(vault, old).get("answers", [])
+                       if isinstance(a, dict) and isinstance(a.get("id"), str)}
+        except ReviewError:
+            continue
+        current = ledger["entries"].get(answer_id)
+        if current and (current.get("fingerprint") != fp or current.get("result") in SETTLED_RESULTS):
+            continue  # already settled, or the ledger records a different answer
+        ans = answers.get(answer_id)
+        if ans is not None and fingerprint(ans) != fp:
+            continue  # the user has since changed that day's answer; it plans on its own
+        entry = {"fingerprint": fp, "result": "skipped", "summary": f"superseded by the {date} review", "at": now_iso()}
+        entry.update(answer_summary(ans) if ans is not None else {"text": plain_text(item.get("text") or answer_id)})
+        ledger["entries"][answer_id] = entry
+        atomic_write(ledger_path(vault, old), dump_json(ledger), new_mode=0o600)
+        settled.append(old)
+    if settled:
+        return f"note: also settled the unapplied answer for {answer_id!r} from {', '.join(settled)} (superseded)"
+    return None
 
 
 # --------------------------------------------------------------------------- annotate
@@ -1697,10 +1739,15 @@ def carried_item(item, date, ans, reason, summary=""):
                         "note": ans.get("note") or ""} if ans else None)
     if ans and reason in UNAPPLIED_REASONS:
         # The answer was never applied: keep enough to pre-fill it and, once a later
-        # review settles the row, to settle this one too (mark does that).
+        # review settles the row, to settle this one (and any it stood for) too: mark does that.
         out["previous"].update({"result": reason, "fingerprint": fingerprint(ans)})
+        chain = pending_links(item.get("previous"))
+        if chain:
+            out["previous"]["chain"] = [c for c in chain if isinstance(c.get("date"), str) and c["date"] < date]
+        # The ledger summary (the open question, or what failed) stays out of `previous`, which
+        # is copied into the items file and the review page: it can quote other notes.
         if summary:
-            out["previous"]["summary"] = summary
+            out["held_summary"] = summary
     elif not ans and isinstance(item.get("previous"), dict) and item["previous"].get("result") in UNAPPLIED_REASONS:
         # Left unanswered again: keep pointing at the answer that is still unapplied.
         out["previous"] = item["previous"]
@@ -1740,10 +1787,34 @@ def _earlier_reviews(vault, date, days):
                   if m and oldest <= m.group(1) < date)
 
 
-def stale_unapplied(vault, date, already, include_draft, ids_after):
-    """Answered rows from reviews before `date` that were never applied and never shown
+def _later_answered(vault, date):
+    """Memoized: review date -> ids answered in submitted reviews after it, up to `date`."""
+    cache = {}
+    reviews = _earlier_reviews(vault, date, UNAPPLIED_LOOKBACK_DAYS + 1) + [date]
+
+    def answered_after(review_date):
+        if review_date not in cache:
+            ids = set()
+            for later in reviews:
+                if review_date < later <= date and answers_path(vault, later).is_file():
+                    try:
+                        doc = load_answers(vault, later)
+                    except ReviewError:
+                        continue
+                    if doc.get("submitted"):
+                        ids.update(a.get("id") for a in doc.get("answers", []) if isinstance(a, dict))
+            cache[review_date] = ids
+        return cache[review_date]
+    return answered_after
+
+
+def stale_unapplied(vault, date, already, include_draft, answered_after):
+    """Answered rows from reviews before `date` that were never applied and never answered
     again since. Without this, a review whose answers were not applied before the next
-    briefing (or that predates ledger-aware carryover) loses them for good."""
+    briefing (or that predates ledger-aware carryover, or was followed by a review that was
+    never submitted) loses them for good. Showing the row again does not settle it; only a
+    later answer does, and that answer carries on its own day (and settles this one when
+    it is applied)."""
     out = []
     for review_date in reversed(_earlier_reviews(vault, date, UNAPPLIED_LOOKBACK_DAYS)):  # newest first
         try:
@@ -1760,7 +1831,7 @@ def stale_unapplied(vault, date, already, include_draft, ids_after):
             if item["id"] in already or not ans or ans.get("action") == "keep":
                 continue
             state = ledger_state(ans, entries)
-            if state is None or item["id"] in ids_after(review_date):
+            if state is None or item["id"] in answered_after(review_date):
                 continue
             already.add(item["id"])
             out.append(carried_item(item, review_date, ans, state[0], state[1]))
@@ -1785,9 +1856,14 @@ def matured_deferrals(vault, date, next_day, already, include_draft, ids_after):
             continue
         review_next = (dt.date.fromisoformat(review_date) + dt.timedelta(days=1)).isoformat()
         by_id = {a["id"]: a for a in doc.get("answers", []) if isinstance(a, dict) and isinstance(a.get("id"), str)}
+        try:
+            entries = load_ledger(vault, review_date)["entries"]
+        except ReviewError:
+            entries = {}
         for item in items_doc["items"]:
             ans = by_id.get(item["id"])
             if (item["id"] in already or not ans or ans.get("action") not in DEFER_ACTIONS
+                    or ledger_state(ans, entries) is not None  # never applied: stale_unapplied carries it
                     or defer_due(ans, review_next) or not defer_due(ans, next_day)
                     or item["id"] in ids_after(review_date)):
                 continue
@@ -1802,21 +1878,31 @@ def carryover(vault, date, include_draft=False, to=None):
     Exit 1 (ReviewError) when there was no review: no items file (the Markdown
     fallback is never used here; it would carry the whole briefing), or no
     submitted answers file (a draft counts only with include_draft)."""
-    items_doc = load_items(vault, date, markdown_fallback=False)
     path = answers_path(vault, date)
-    if not path.is_file():
-        raise ReviewError(f"no review answers for {date} ({path} not found); nothing to carry")
-    doc = load_answers(vault, date)
-    if not doc.get("submitted") and not include_draft:
-        raise ReviewError(f"the review for {date} was never submitted ({path} is a draft); "
-                          "nothing to carry (pass --include-draft to use the draft)")
-    answers = [a for a in doc.get("answers", []) if isinstance(a, dict) and isinstance(a.get("id"), str)]
-    by_id = {a["id"]: a for a in answers}
-    # `to` is the briefing being generated (it may be days later after a gap); deferrals
-    # due on/before it are carried. Default: the next calendar day.
     next_day = to or (dt.date.fromisoformat(date) + dt.timedelta(days=1)).isoformat()
     if next_day <= date:
         raise ReviewError(f"--to {next_day} must be after the review date {date}", code=2)
+    try:
+        items_doc = load_items(vault, date, markdown_fallback=False)
+        if not path.is_file():
+            raise ReviewError(f"no review answers for {date} ({path} not found); nothing to carry")
+        doc = load_answers(vault, date)
+        if not doc.get("submitted") and not include_draft:
+            raise ReviewError(f"the review for {date} was never submitted ({path} is a draft); "
+                              "nothing to carry (pass --include-draft to use the draft)")
+    except ReviewError as exc:
+        # No review to carry from, but answers from earlier reviews that were never applied
+        # must still come back; only they are carried.
+        pending = stale_unapplied(vault, next_day, set(), include_draft, _later_answered(vault, next_day))
+        if not pending:
+            raise
+        return {"schema": CARRYOVER_SCHEMA, "date": date, "next_date": next_day, "submitted": False,
+                "note": f"{exc}; carrying only earlier answers that were never applied",
+                "carry": pending, "answers": []}
+    answers = [a for a in doc.get("answers", []) if isinstance(a, dict) and isinstance(a.get("id"), str)]
+    by_id = {a["id"]: a for a in answers}
+    # `to` (next_day) is the briefing being generated (it may be days later after a gap);
+    # deferrals due on/before it are carried. Default: the next calendar day.
     entries = load_ledger(vault, date)["entries"]
     carry = []
     for item in items_doc["items"]:
@@ -1840,7 +1926,7 @@ def carryover(vault, date, include_draft=False, to=None):
     ids_after = _later_ids(vault, date)
     already = {c["id"] for c in carry}
     carry.extend(matured_deferrals(vault, date, next_day, already, include_draft, ids_after))
-    carry.extend(stale_unapplied(vault, date, already, include_draft, ids_after))
+    carry.extend(stale_unapplied(vault, date, already, include_draft, _later_answered(vault, date)))
     return {"schema": CARRYOVER_SCHEMA, "date": date, "next_date": next_day,
             "submitted": bool(doc.get("submitted")), "carry": carry,
             "answers": [{"id": a["id"], "n": a.get("n"), "action": a.get("action"),

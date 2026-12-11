@@ -690,7 +690,8 @@ class TestCarryoverUnapplied(ReviewDaysCase):
         # c and d: never marked (apply-review was interrupted)
         got = self.carried(DATE)
         self.assertEqual(got[dec["id"]]["reason"], "awaiting")
-        self.assertEqual(got[dec["id"]]["previous"]["summary"], "create the letter task now?")
+        self.assertEqual(got[dec["id"]]["held_summary"], "create the letter task now?")
+        self.assertNotIn("summary", got[dec["id"]]["previous"])  # ledger text stays out of the items file
         self.assertEqual(got[dec["id"]]["previous"]["action"], "do")
         self.assertEqual(got[dec["id"]]["previous"]["fingerprint"], fp[dec["id"]])
         self.assertEqual(got[b["id"]]["reason"], "failed")
@@ -736,6 +737,80 @@ class TestCarryoverUnapplied(ReviewDaysCase):
         self.assertEqual(led["result"], "skipped")
         self.assertIn("superseded by the 2026-11-14 review", led["summary"])
         self.assertNotIn(a["id"], self.carried("2026-11-14"))
+
+    def nxt(self, carried):
+        return {k: v for k, v in carried.items() if k not in ("reason", "held_summary")}
+
+    def fp_of(self, date, item_id):
+        return {e["id"]: e["fingerprint"] for e in json.loads(self.run_cli("plan", date, "--json").stdout)["entries"]}[item_id]
+
+    def test_chain_settles_every_earlier_pending_answer(self):
+        a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
+        self.review("2026-11-12", [a], [{"id": a["id"], "action": "done"}], applied=False)  # Mon: never applied
+        mon = self.carried("2026-11-12")[a["id"]]
+        self.review("2026-11-13", [self.nxt(mon)], [{"id": a["id"], "action": "do", "note": "which one?"}], applied=False)
+        self.run_cli("mark", "2026-11-13", a["id"], "--result", "awaiting", "--summary", "q",
+                     "--fingerprint", self.fp_of("2026-11-13", a["id"]))  # Tue: held
+        tue = self.carried("2026-11-13")[a["id"]]
+        self.assertEqual(tue["reason"], "awaiting")
+        self.assertEqual([c["date"] for c in tue["previous"]["chain"]], ["2026-11-12"])
+        self.review("2026-11-14", [self.nxt(tue)], [{"id": a["id"], "action": "done"}])  # Wed: applied
+        for day in ("2026-11-12", "2026-11-13"):
+            self.assertEqual(json.loads(self.run_cli("plan", day, "--json").stdout)["entries"], [], day)
+            self.assertEqual(br.load_ledger(self.vault, day)["entries"][a["id"]]["result"], "skipped")
+
+    def test_supersede_leaves_an_edited_and_applied_answer_alone(self):
+        a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
+        self.review("2026-11-12", [a], [{"id": a["id"], "action": "done"}], applied=False)
+        mon = self.carried("2026-11-12")[a["id"]]
+        # Monday's answer is edited and applied on Monday's own review...
+        ans = {"schema": br.ANSWERS_SCHEMA, "date": "2026-11-12", "answers": [{"id": a["id"], "action": "cancel"}]}
+        self.assertEqual(self.run_cli("save", "2026-11-12", stdin=json.dumps(ans)).returncode, 0)
+        self.mark_all("2026-11-12")
+        # ...then Tuesday's carried row is settled: Monday's applied entry must survive.
+        self.review("2026-11-13", [self.nxt(mon)], [{"id": a["id"], "action": "keep"}])
+        led = br.load_ledger(self.vault, "2026-11-12")["entries"][a["id"]]
+        self.assertEqual((led["result"], led["action"]), ("applied", "cancel"))
+
+    def test_carried_answer_applied_meanwhile_plans_as_noop(self):
+        a = item("proposal:2026-11-12:7:0000aaaa", kind="proposal", section="7", text="Start the timeline")
+        self.review("2026-11-12", [a], [{"id": a["id"], "action": "create_task", "params": {"title": "X"}}], applied=False)
+        mon = self.carried("2026-11-12")[a["id"]]
+        self.mark_all("2026-11-12")  # Monday's run finally applies it
+        self.review("2026-11-13", [self.nxt(mon)], [{"id": a["id"], "action": "create_task", "params": {"title": "X"}}],
+                    applied=False)
+        e = json.loads(self.run_cli("plan", "2026-11-13", "--json").stdout)["entries"][0]
+        self.assertEqual((e["route"], e["settled_by"]), ("noop", "2026-11-12"))
+
+    def test_pending_answer_survives_an_unsubmitted_review(self):
+        a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
+        self.review("2026-11-12", [a], [{"id": a["id"], "action": "done"}], applied=False)
+        mon = self.carried("2026-11-12")[a["id"]]
+        # Tuesday shows it, but Tuesday's review is never submitted.
+        doc = {"schema": br.ITEMS_SCHEMA, "date": "2026-11-13", "items": [self.nxt(mon)]}
+        br.items_path(self.vault, "2026-11-13").write_text(json.dumps(doc), encoding="utf-8")
+        res = self.run_cli("carryover", "2026-11-13", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        self.assertFalse(out["submitted"])
+        self.assertIn("never applied", out["note"])
+        self.assertEqual({c["id"]: c["reason"] for c in out["carry"]}, {a["id"]: "unapplied"})
+        # A later submitted review that leaves it unanswered does not suppress it either.
+        b = item("task:Ops/Tasks/Beta", target="Ops/Tasks/Beta.md")
+        self.review("2026-11-14", [self.nxt(mon), b], [{"id": b["id"], "action": "done"}])
+        again = self.carried("2026-11-14")[a["id"]]
+        self.assertEqual(again["reason"], "unanswered")
+        self.assertEqual((again["previous"]["date"], again["previous"]["result"]), ("2026-11-12", "unapplied"))
+
+    def test_unapplied_old_deferral_keeps_its_pending_reason(self):
+        fu = item("followup:2026-11-10:10:77778888", kind="followup", section="10", text="Chase the quote")
+        self.review("2026-11-10", [fu], [{"id": fu["id"], "action": "defer", "params": {"date": "2026-11-13"}}],
+                    applied=False)
+        b = item("task:Ops/Tasks/Beta", target="Ops/Tasks/Beta.md")
+        self.review("2026-11-12", [b], [{"id": b["id"], "action": "done"}])
+        got = self.carried("2026-11-12")[fu["id"]]
+        self.assertEqual(got["reason"], "unapplied")
+        self.assertEqual(got["previous"]["result"], "unapplied")
 
     def test_lookback_finds_an_older_unapplied_review(self):
         a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
