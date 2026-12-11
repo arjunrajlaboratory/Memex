@@ -555,9 +555,13 @@
     const pills = h("div", { class: "rv-pills", role: "group", "aria-label": "Actions for row " + item.n });
     (item.actions || []).forEach(function (a, i) {
       const def = ACTIONS[a] || { label: a, group: "neutral" };
-      const btn = h("button", { type: "button", tabindex: "-1", class: "rv-pill rv-g-" + def.group,
-        "aria-pressed": "false", "data-action": a, title: i < 9 ? def.label + " (" + (IS_MAC ? "\u2325" : "Alt") + "+" + (i + 1) + ")" : def.label },
-        i < 9 ? h("kbd", { class: "rv-key", text: String(i + 1) }) : null, def.label);
+      const label = pillLabel(item, a);
+      const proposed = item.propose === a;
+      const tip = (proposed ? "Suggested: " : "") + label + (label !== def.label ? " (" + def.label + ")" : "") +
+        (i < 9 ? " " + (IS_MAC ? "\u2325" : "Alt") + "+" + (i + 1) : "");
+      const btn = h("button", { type: "button", tabindex: "-1", class: "rv-pill rv-g-" + def.group + (proposed ? " rv-propose" : ""),
+        "aria-pressed": "false", "data-action": a, title: tip },
+        i < 9 ? h("kbd", { class: "rv-key", text: String(i + 1) }) : null, label);
       btn.addEventListener("mousedown", function (ev) { ev.preventDefault(); });
       btn.addEventListener("click", function () { onPill(item.id, a); });
       r.pills[a] = btn;
@@ -595,7 +599,7 @@
     if (item.carried_from) metaBits.push(h("span", { class: "rv-carried", text: "carried from " + fmtDay(item.carried_from) }));
     if (reusable(item)) {
       metaBits.push(h("button", { type: "button", tabindex: "-1", class: "rv-chip", title: "Reuse (" + (IS_MAC ? "\u2325" : "Alt") + "+R)",
-        onclick: function () { reusePrevious(item.id); }, text: previousLabel(item.previous) }));
+        onclick: function () { reusePrevious(item.id); }, text: previousLabel(item.previous, item) }));
     }
     if (metaBits.length) body.appendChild(h("div", { class: "rv-meta" }, metaBits));
 
@@ -621,13 +625,20 @@
     return !!(prev.result && prev.note);
   }
 
-  function previousLabel(prev) {
+  // The row's own wording for an action ("Close it" for done), else the action's default label.
+  function pillLabel(item, action) {
+    const own = item && item.labels && item.labels[action];
+    if (typeof own === "string" && own.trim()) return own.trim();
+    return ACTIONS[action] ? ACTIONS[action].label : action;
+  }
+
+  function previousLabel(prev, item) {
     const base = isoToDate(DATE), d = isoToDate(prev.date);
     const when = base && d && (base - d) === 86400000 ? "yesterday" : (prev.date ? fmtDay(prev.date) : "earlier");
     const p = prev.params || {};
     const shown = p.date ? fmtNear(p.date) : (p.date_raw || p.who || p.title || "");
     const pending = { unapplied: " (not applied)", awaiting: " (awaiting your answer)", failed: " (failed)" }[prev.result] || "";
-    return when + ": " + (prev.action ? prev.action.toUpperCase() : "NOTE") + (shown ? " " + ARROW + " " + shown : "") + pending;
+    return when + ": " + (prev.action ? pillLabel(item, prev.action) : "Note") + (shown ? " " + ARROW + " " + shown : "") + pending;
   }
 
   function renderBody() {

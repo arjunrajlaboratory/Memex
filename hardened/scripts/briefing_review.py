@@ -90,8 +90,14 @@ ACTIONS = {
     "ingest": ("Ingest", None, "positive"),
     "dismiss": ("Dismiss", None, "negative"),
     "decide": ("Decide", None, "positive"),
+    "yes": ("Yes", None, "positive"),
+    "no": ("No", None, "negative"),
+    "draft": ("Draft reply", None, "accent"),
+    "accept": ("Accept", None, "positive"),
+    "decline": ("Decline", None, "negative"),
 }
 
+# Default pills per kind, used when an item has no `actions` of its own.
 KIND_ACTIONS = {
     "task": ["do", "done", "defer", "waiting", "rescope", "cancel", "keep"],
     "proposal": ["do", "create_task", "skip"],
@@ -104,6 +110,22 @@ KIND_ACTIONS = {
     "job": ["do", "skip", "keep"],
     "item": ["do", "done", "defer", "create_task", "drop", "keep"],
 }
+
+# Further actions an item may choose (in `actions`) to match what its row asks.
+KIND_EXTRA_ACTIONS = {
+    "task": ["draft", "create_task"],
+    "proposal": ["yes", "no", "draft", "accept", "decline", "defer"],
+    "person": ["draft", "accept", "decline"],
+    "project": ["create_task"],
+    "capture": ["create_task", "draft", "accept", "decline", "yes", "no"],
+    "tracker": ["create_task"],
+    "followup": ["draft", "keep"],
+    "decision": ["yes", "no", "keep"],
+    "job": ["defer"],
+    "item": ["yes", "no", "draft", "accept", "decline", "waiting"],
+}
+KIND_ALLOWED = {k: v + [a for a in KIND_EXTRA_ACTIONS.get(k, []) if a not in v] for k, v in KIND_ACTIONS.items()}
+MAX_LABEL_CHARS = 24
 
 # Target folder -> kind, for the Markdown fallback.
 FOLDER_KINDS = (
@@ -122,7 +144,7 @@ INDEX_SKIP_DIRS = {"node_modules", "quartz", "outputs", "public", "__pycache__"}
 
 # Payload fields the client needs (status/due/signal/threads are already in `text`).
 PAYLOAD_FIELDS = ("id", "n", "section", "section_title", "label", "group", "kind", "target",
-                  "text", "detail", "also_in", "actions", "carried_from", "previous")
+                  "text", "detail", "also_in", "actions", "labels", "propose", "carried_from", "previous")
 
 
 class ReviewError(Exception):
@@ -977,17 +999,32 @@ def _item_problems(item, seen):
             unknown = [a for a in actions if a not in ACTIONS]
             if unknown:
                 out.append(f"unknown actions {unknown}")
-            elif isinstance(kind, str) and kind in KIND_ACTIONS:
-                foreign = [a for a in actions if a not in KIND_ACTIONS[kind]]
+            elif isinstance(kind, str) and kind in KIND_ALLOWED:
+                foreign = [a for a in actions if a not in KIND_ALLOWED[kind]]
                 if foreign:
                     out.append(f"actions {foreign} are not valid for kind {kind!r} "
-                               f"(allowed: {', '.join(KIND_ACTIONS[kind])})")
-            if not actions or actions[0] != "do":
-                out.append("actions must start with \"do\"")
+                               f"(allowed: {', '.join(KIND_ALLOWED[kind])})")
+            if not actions:
+                out.append("actions must not be empty (omit it for the kind's defaults)")
             if len(set(actions)) != len(actions):
                 out.append("actions contain duplicates")
             if len(actions) > 9:
                 out.append("at most 9 actions (Alt+1..9)")
+    shown = actions if isinstance(actions, list) and actions else (
+        KIND_ACTIONS.get(kind, []) if isinstance(kind, str) else [])
+    labels = item.get("labels")
+    if labels is not None:
+        if not isinstance(labels, dict):
+            out.append("labels must be an object {action: label}")
+        else:
+            for a, label in labels.items():
+                if a not in shown:
+                    out.append(f"labels: {a!r} is not one of this item's actions")
+                elif not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_CHARS:
+                    out.append(f"labels: {a!r} must be a non-empty string of at most {MAX_LABEL_CHARS} characters")
+    propose = item.get("propose")
+    if propose is not None and propose not in shown:
+        out.append(f"propose {propose!r} is not one of this item's actions")
     for key in ("detail", "also_in", "threads"):
         val = item.get(key)
         if val is not None and (not isinstance(val, list) or not all(isinstance(v, str) for v in val)):
@@ -1130,10 +1167,16 @@ def normalize_answers(doc, items_doc, date):
         if action is None and not note:
             continue  # nothing answered
         seen.add(aid)
-        out.append({"id": aid, "n": n, "action": action,
-                    "params": _clean_params(action, ans.get("params"), base),
-                    "note": note, "kind": item["kind"], "target": item.get("target", ""),
-                    "text": plain_text(item["text"])})
+        entry = {"id": aid, "n": n, "action": action,
+                 "params": _clean_params(action, ans.get("params"), base),
+                 "note": note, "kind": item["kind"], "target": item.get("target", ""),
+                 "text": plain_text(item["text"])}
+        # The pill's own wording when the answer was given ("Offer Zoom"): part of the answer,
+        # so a regenerated form that rewords the pill cannot change what was chosen.
+        label = (item.get("labels") or {}).get(action) if isinstance(item.get("labels"), dict) else None
+        if isinstance(label, str) and label.strip():
+            entry["label"] = label.strip()
+        out.append(entry)
     if problems:
         shown = problems[:20] + ([f"... and {len(problems) - 20} more"] if len(problems) > 20 else [])
         raise ReviewError("answers are invalid:\n  " + "\n  ".join(shown))
@@ -1152,8 +1195,11 @@ def load_answers(vault, date, include_draft=True):
 
 def answer_summary(ans):
     """What the ledger and the superseded map keep about one answer."""
-    return {"n": ans.get("n"), "action": ans.get("action"), "params": ans.get("params") or {},
-            "note": ans.get("note") or "", "text": ans.get("text") or ""}
+    out = {"n": ans.get("n"), "action": ans.get("action"), "params": ans.get("params") or {},
+           "note": ans.get("note") or "", "text": ans.get("text") or ""}
+    if ans.get("label"):
+        out["label"] = ans["label"]
+    return out
 
 
 def save_answers(vault, date, doc, surface, draft=False, part=None, items_doc=None, allow_empty=False):
@@ -1433,6 +1479,8 @@ DIRECT_EDITS = {
 def fingerprint(answer):
     params = json.dumps(answer.get("params") or {}, sort_keys=True, separators=(",", ":"))
     raw = f"{answer['id']}|{answer.get('action') or ''}|{params}|{answer.get('note') or ''}"
+    if answer.get("label"):  # only when present, so answers without one keep their fingerprints
+        raw += f"|{answer['label']}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -1441,6 +1489,14 @@ def route_for(kind, action, vault=None):
         return "run-trackers" if (kind, action) == ("tracker", "do") else "agent"
     if action in ("keep", "skip"):
         return "noop"
+    if kind == "decision" and action in ("yes", "no", "decide"):
+        return "capture-decision"
+    if action in ("draft", "accept", "decline"):
+        return "draft"
+    if action == "no":
+        return "dismiss" if kind == "capture" else "noop"
+    if action == "yes":
+        return "agent"
     if action == "create_task":
         return "create-task"
     if kind == "task" and action in ("done", "cancel"):
@@ -1492,6 +1548,7 @@ def build_plan(vault, date, include_draft=False):
             route = "noop"
         entry = {
             "id": ans["id"], "n": ans.get("n"), "kind": kind, "action": ans.get("action"),
+            "label": ans.get("label") or "",
             "params": ans.get("params") or {}, "note": ans.get("note") or "",
             "target": ans.get("target") or item.get("target", ""), "text": ans.get("text", ""),
             "sensitivity": item.get("sensitivity", "private"), "route": route,
@@ -1546,6 +1603,8 @@ def format_plan(plan):
     for e in plan["entries"]:
         shown = param_display(e["action"], e["params"])
         act = (e["action"] or "note").upper() + (f"({shown})" if shown else "")
+        if e.get("label"):
+            act += f" \u201c{e['label']}\u201d"
         also = " + agent (note)" if e["also"] else ""
         changed = " [changed]" if e["changed"] else ""
         if e.get("settled_by"):
@@ -2067,16 +2126,23 @@ def _strictest(values):
     return next(k for k, r in SENS_RANK.items() if r == rank)
 
 
+def row_chunks(item):
+    """The Markdown strings a row shows: its text, pill labels and detail lines."""
+    labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
+    chunks = [item.get("text", "")] + list(labels.values()) + list(item.get("detail") or [])
+    return [c for c in chunks if isinstance(c, str)]
+
+
 def effective_sensitivity(item, index):
     """Strictest of the item's own `sensitivity`, its target note's frontmatter, and
-    every note wikilinked from its text/detail that resolves. Unknown -> private.
+    every note wikilinked from its text, pill labels or detail that resolves. Unknown -> private.
     The agent-written value is never trusted on its own."""
     values = [item.get("sensitivity")]
     target = item.get("target")
     if target:
         values.append(index.sensitivity(target) if target.endswith(".md") else
                       (item.get("sensitivity") if (index.vault / target).is_file() else None))
-    for chunk in [item.get("text", "")] + list(item.get("detail") or []):
+    for chunk in row_chunks(item):
         for m in WIKILINK_RE.finditer(chunk or ""):
             rel = index.resolve(m.group(1))
             if rel and rel != target:
@@ -2085,7 +2151,8 @@ def effective_sensitivity(item, index):
 
 
 # Fields a redacted (title-only) private row keeps on the artifact surface.
-TITLE_ONLY_FIELDS = ("id", "n", "section", "label", "kind", "actions", "also_in", "carried_from")
+# `labels` is left out: a row's own pill wording can name people or details.
+TITLE_ONLY_FIELDS = ("id", "n", "section", "label", "kind", "actions", "propose", "also_in", "carried_from")
 
 
 def redact_items(items, level):
@@ -2115,6 +2182,13 @@ def redact_items(items, level):
             out["text"] = f"[[{title}]]" if title else "(private item)"
             out["detail"] = []
             out["private"] = True
+            # A pill whose meaning lives in its (withheld) wording is left out: "Draft reply"
+            # alone would hide that the answer means "Offer Zoom".
+            labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
+            if labels and isinstance(out.get("actions"), list):
+                out["actions"] = [a for a in out["actions"] if a not in labels]
+                if out.get("propose") in labels:
+                    del out["propose"]
             prev = item.get("previous")
             if isinstance(prev, dict):  # no note; of the params only a date (who/title can name people)
                 params = prev.get("params") if isinstance(prev.get("params"), dict) else {}
@@ -2285,7 +2359,7 @@ def collect_links(items, index, site):
         if item.get("target"):
             stem = item["target"][:-3] if item["target"].endswith(".md") else item["target"]
             links[stem.rsplit("/", 1)[-1]] = stem
-        for chunk in [item.get("text", "")] + list(item.get("detail") or []):
+        for chunk in row_chunks(item):
             for m in WIKILINK_RE.finditer(chunk):
                 name = wikilink_target(m.group(1))
                 if name and name not in links:

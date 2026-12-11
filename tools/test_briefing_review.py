@@ -222,7 +222,10 @@ class TestValidate(VaultCase):
             "section must be": lambda d: d["items"][0].update(section="12"),
             "unknown kind": lambda d: d["items"][0].update(kind="widget"),
             "unknown actions": lambda d: d["items"][0].update(actions=["do", "explode"]),
-            "must start with": lambda d: d["items"][0].update(actions=["done", "do"]),
+            "must not be empty": lambda d: d["items"][0].update(actions=[]),
+            "labels: 'cancel' is not one of": lambda d: d["items"][0].update(actions=["done", "keep"], labels={"cancel": "Nope"}),
+            "at most 24 characters": lambda d: d["items"][0].update(labels={"done": "x" * 25}),
+            "propose 'skip' is not one of": lambda d: d["items"][0].update(propose="skip"),
             "not valid for kind 'capture'": lambda d: d["items"][5].update(actions=["do", "cancel"]),
             "detail must be": lambda d: d["items"][0].update(detail="x"),
             "sensitivity must be": lambda d: d["items"][0].update(sensitivity="secret"),
@@ -313,7 +316,7 @@ class TestMarkdownFallback(VaultCase):
         self.assertEqual(items["task:Ops/Tasks/Review lab notebook"]["sensitivity"], "private")  # unknown -> private
         self.assertEqual(items["task:Ops/Tasks/Order reagents"]["sensitivity"], "sensitive")
         for it in items.values():
-            self.assertEqual(it["actions"][0], "do")
+            self.assertEqual(it["actions"], br.KIND_ACTIONS[it["kind"]])
         self.assertEqual(br.validate_items({"schema": br.ITEMS_SCHEMA, "date": DATE,
                                             "items": [{k: v for k, v in i.items()} for i in items.values()]}), [])
 
@@ -449,6 +452,52 @@ class TestAnswers(VaultCase):
         self.assertTrue(again["submitted"])
 
 
+class TestRowActions(VaultCase):
+    """Rows choose their own pills, labels and proposed answer."""
+
+    def test_labels_propose_and_plan_label(self):
+        row = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md", actions=["done", "cancel", "keep", "draft"],
+                   labels={"done": "Close it", "cancel": "Not needed"}, propose="done")
+        dec = item("decision:Atlas/Decisions/Co-I", kind="decision", section="11", text="Join the grant as co-I?")
+        doc = self.write_items([row, dec])
+        self.assertEqual(br.validate_items(doc), [])
+        self.assertEqual(br.load_items(self.vault, DATE)["items"][1]["actions"], br.KIND_ACTIONS["decision"])
+        self.save([{"id": row["id"], "action": "done"}, {"id": dec["id"], "action": "do", "note": "yes"}])
+        plan = json.loads(self.run_cli("plan", DATE, "--json").stdout)
+        by = {e["id"]: e for e in plan["entries"]}
+        self.assertEqual(by[row["id"]]["label"], "Close it")
+        self.assertEqual(by[row["id"]]["route"], "close-task")
+        self.assertEqual(by[dec["id"]]["label"], "")
+        self.assertIn("DONE \u201cClose it\u201d", self.run_cli("plan", DATE).stdout)
+        # the wording is saved with the answer: a regenerated form cannot change what was chosen
+        fp = by[row["id"]]["fingerprint"]
+        self.write_items([dict(row, labels={"done": "Mark finished"}), dec])
+        e = {x["id"]: x for x in json.loads(self.run_cli("plan", DATE, "--json").stdout)["entries"]}[row["id"]]
+        self.assertEqual((e["label"], e["fingerprint"]), ("Close it", fp))
+        # an answer the row no longer offers is refused
+        with self.assertRaises(br.ReviewError):
+            br.normalize_answers({"answers": [{"id": dec["id"], "action": "yes"}]}, br.load_items(self.vault, DATE), DATE)
+        # title-only rows drop labelled pills (their meaning is in the withheld wording) and labels
+        kept, _ = br.redact_items([{**row, "sensitivity": "private"}], "titles")
+        self.assertEqual(kept[0]["actions"], ["keep", "draft"])
+        self.assertNotIn("propose", kept[0])
+        self.assertNotIn("labels", kept[0])
+        self.assertIn("labels", br.PAYLOAD_FIELDS)
+
+    def test_labels_count_for_sensitivity(self):
+        (self.vault / "Atlas/People").mkdir(parents=True, exist_ok=True)
+        (self.vault / "Atlas/People/Robin Park.md").write_text("---\ntype: person\nsensitivity: private\n---\n")
+        row = item("proposal:x", kind="proposal", text="Reply to the seminar invite", sensitivity="normal",
+                   actions=["draft", "skip"], labels={"draft": "Ask [[Robin Park]]"})
+        self.assertEqual(br.effective_sensitivity(row, br.NoteIndex(self.vault)), "private")
+
+    def test_extra_actions_only_where_allowed(self):
+        bad = item("task:Ops/Tasks/Alpha", actions=["yes", "no"])
+        self.assertTrue(any("not valid for kind 'task'" in p for p in br.validate_items(items_doc([bad]))))
+        ok = item("proposal:x", kind="proposal", actions=["decline", "draft", "skip"], labels={"draft": "Offer Zoom"})
+        self.assertEqual(br.validate_items(items_doc([ok])), [])
+
+
 class TestPlan(VaultCase):
     TABLE = [
         ("task", "done", "close-task"), ("task", "cancel", "close-task"),
@@ -465,6 +514,10 @@ class TestPlan(VaultCase):
         ("task", "do", "agent"), ("person", "do", "agent"), ("capture", "do", "agent"), ("item", None, "agent"),
         ("task", "keep", "noop"), ("person", "keep", "noop"), ("proposal", "skip", "noop"), ("job", "skip", "noop"),
         ("job", "keep", "noop"),
+        ("decision", "yes", "capture-decision"), ("decision", "no", "capture-decision"),
+        ("proposal", "draft", "draft"), ("person", "accept", "draft"), ("capture", "decline", "draft"),
+        ("proposal", "yes", "agent"), ("proposal", "no", "noop"), ("capture", "no", "dismiss"),
+        ("person", "create_task", "create-task"),
     ]
 
     def test_routing_table(self):

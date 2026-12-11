@@ -61,15 +61,15 @@ The plan lists every answer that is not yet in the ledger, each with its `id`, d
 
 The plan's `held` list names answers an earlier run left open: `awaiting` (held for a question to the user, which is in `summary`) or `failed`. They are not re-applied automatically. If the user has answered a held question in this conversation, apply that row now and `mark` it with the `held` entry's `fingerprint`; the new result replaces the held one. Otherwise repeat the question in the batched question at the end. If `entries` and `held` are both empty, everything was already applied; say so and stop.
 
-Treat the `route` as the default and the hard rules below as binding. A note that asks for more than the pill says changes the route to `agent` (see Step 3).
+Treat the `route` as the default and the hard rules below as binding. A plan entry's `label` is the wording the row showed on that pill ("Close it", "Offer Zoom") when the user answered, saved with the answer: read it as part of the answer. For `draft`, `do` and `yes` in particular, it often says what to draft or do. A note that asks for more than the pill says changes the route to `agent` (see Step 3).
 
 ## Step 2 — Order the work
 
 Apply in three passes so quick bookkeeping lands even if the session is interrupted part-way:
 
-1. **Closes and status edits** — `done`, `cancel`, `defer`, `waiting`, `rescope`, `touched`, `push`, `bump`, `pause`, `drop`, `dismiss`, `decide`, and `keep` / `skip` (ledger-only).
+1. **Closes and status edits** — `done`, `cancel`, `defer`, `waiting`, `rescope`, `touched`, `push`, `bump`, `pause`, `drop`, `dismiss`, `decide`, decision `yes` / `no`, any other `no`, and `keep` / `skip` (ledger-only).
 2. **Creations** — `create_task`, `file`, `ingest`, `agenda`.
-3. **"Do it" work** — every `do` answer and every note routed to `agent`. This is the longest pass; start it only when passes 1 and 2 are marked.
+3. **"Do it" work** — every `do` answer, every `draft` / `accept` / `decline`, every `yes` outside a decision, and every note routed to `agent`. This is the longest pass; start it only when passes 1 and 2 are marked.
 
 Within a pass, follow the plan's order.
 
@@ -100,13 +100,18 @@ Before each change, re-read the target note. If it is already in the state the a
 | capture `dismiss` | `mkdir -p Inbox/_filed/dismissed` and move the capture there. Never delete it. |
 | tracker `do` | [[run-trackers]] for that one tracker. |
 | decision `decide` | [[capture-decision]] with the note as the decision. If the note is empty, ask in the final question. |
-| decision `do` with an affirmative note ("yes", "yes, set it up", "I'm in") | The user decided yes. [[capture-decision]] with the yes as the decision, then do what the row says a yes entails (usually [[create-task]] for the work it names, with the due date it names). This is a clear answer, not an unclear one. |
+| decision `yes` / `no` | [[capture-decision]] with that answer (and the note, if any) as the decision. For `yes`, then do what the row says a yes entails (usually [[create-task]] for the work it names, with the due date it names). |
+| `yes` on a proposal, capture or item | Do what the row proposes, as for `do`. |
+| `no` | Nothing to change (a capture: dismiss it, as for `dismiss`). Mark `skipped` with "declined". |
+| `defer` (`date`) on a proposal or job | No note to change. Mark `skipped` with "deferred to <date>"; carryover brings the row back when the date comes. |
+| `draft` / `accept` / `decline` | Draft the message: the reply the row proposes, an acceptance, or a decline. Use the row's `threads` when present, else search. Outbound is always a draft (see "Do it" below). Mark `drafted`. On a capture, after the draft, move it as for `dismiss`. |
+| decision `do` with an affirmative note ("yes", "yes, set it up", "I'm in"; from forms that still offered "Do it" on decisions) | The user decided yes. [[capture-decision]] with the yes as the decision, then do what the row says a yes entails (usually [[create-task]] for the work it names, with the due date it names). This is a clear answer, not an unclear one. |
 | proposal `skip`, any `keep` | No change. Mark `skipped`; `keep` rows carry into tomorrow's briefing. |
 | any `do`, and any note that is more than a pure status change | Route `agent`: you do the work (see "Do it" below). |
 
 Every direct frontmatter edit above also bumps `updated:` and gets its own `log.md` line (Step 5). Every owning skill writes its own log line; do not add a second one.
 
-**Items that came from comms.** When an applied answer has `signal` or `threads` (a reconcile Tier-B proposal shown in § 0), also update [[reconcile-from-comms]]'s ledger and checkbox for it (`confirmed+applied`, or `skipped` for a `keep`/`skip`), so a later standalone reconcile run does not propose it again.
+**Items that came from comms.** When an applied answer has `signal` or `threads` (a reconcile Tier-B proposal shown in § 0), also update [[reconcile-from-comms]]'s ledger and checkbox for it (`confirmed+applied`, or `skipped` for a decline: `keep`, `skip`, `no` or `decline`), so a later standalone reconcile run does not propose it again.
 
 ### "Do it" answers
 
