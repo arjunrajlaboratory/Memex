@@ -856,12 +856,11 @@
     if (!reusable(item)) return;
     setCurrent(id);
     const e = entry(id);
-    if (prev.action) {
-      e.action = prev.action;
-      e.params = Object.assign({}, prev.params || {});
-      e.raw = e.params.date || e.params.date_raw || e.params.who || e.params.title || "";
-      refs[id].input.value = e.raw;
-    }
+    // The chip restores the answer it shows: a note-only answer clears any pill picked today.
+    e.action = prev.action || null;
+    e.params = Object.assign({}, prev.params || {});
+    e.raw = e.params.date || e.params.date_raw || e.params.who || e.params.title || "";
+    refs[id].input.value = e.raw;
     // An answer that was never applied comes back whole: its note is part of the answer
     // ("yes, set it up"). An empty note field only, so nothing typed today is overwritten.
     if (prev.result && prev.note && !(e.note || "").trim()) e.note = prev.note;

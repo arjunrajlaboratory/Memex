@@ -725,7 +725,7 @@ class TestCarryoverUnapplied(ReviewDaysCase):
         # Left unanswered on 11-13: still carried, still pointing at the 11-12 answer.
         self.review("2026-11-13", [nxt], [], applied=False)
         again = self.carried("2026-11-13")[a["id"]]
-        self.assertEqual(again["reason"], "unanswered")
+        self.assertEqual(again["reason"], "unapplied")  # still pending, so it stays in the pending group
         self.assertEqual(again["previous"]["date"], "2026-11-12")
         self.assertEqual(again["previous"]["result"], "unapplied")
         # Answered and applied on 11-14: the 11-12 ledger is settled too.
@@ -799,7 +799,7 @@ class TestCarryoverUnapplied(ReviewDaysCase):
         b = item("task:Ops/Tasks/Beta", target="Ops/Tasks/Beta.md")
         self.review("2026-11-14", [self.nxt(mon), b], [{"id": b["id"], "action": "done"}])
         again = self.carried("2026-11-14")[a["id"]]
-        self.assertEqual(again["reason"], "unanswered")
+        self.assertEqual(again["reason"], "unapplied")  # still pending, so it stays in the pending group
         self.assertEqual((again["previous"]["date"], again["previous"]["result"]), ("2026-11-12", "unapplied"))
 
     def test_unapplied_old_deferral_keeps_its_pending_reason(self):
@@ -811,6 +811,68 @@ class TestCarryoverUnapplied(ReviewDaysCase):
         got = self.carried("2026-11-12")[fu["id"]]
         self.assertEqual(got["reason"], "unapplied")
         self.assertEqual(got["previous"]["result"], "unapplied")
+
+    def test_no_double_apply_across_carried_copies(self):
+        a = item("proposal:2026-11-12:7:0000bbbb", kind="proposal", section="7", text="Start the timeline")
+        ct = {"id": a["id"], "action": "create_task", "params": {"title": "X"}}
+        self.review("2026-11-12", [a], [ct], applied=False)               # Mon: unapplied
+        mon = self.nxt(self.carried("2026-11-12")[a["id"]])
+        self.review("2026-11-13", [mon], [ct])                             # Tue copy: applied, supersedes Mon
+        self.review("2026-11-14", [mon], [ct], applied=False)              # Wed copy still points at Mon
+        e = json.loads(self.run_cli("plan", "2026-11-14", "--json").stdout)["entries"][0]
+        self.assertEqual((e["route"], e.get("settled_by")), ("noop", "2026-11-13"))
+
+    def test_edited_revision_is_settled_when_applied_later(self):
+        a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
+        self.review("2026-11-12", [a], [{"id": a["id"], "action": "done"}])  # applied
+        ans = {"schema": br.ANSWERS_SCHEMA, "date": "2026-11-12", "answers": [{"id": a["id"], "action": "cancel"}]}
+        self.assertEqual(self.run_cli("save", "2026-11-12", stdin=json.dumps(ans)).returncode, 0)
+        mon = self.nxt(self.carried("2026-11-12")[a["id"]])                # the edit is pending
+        self.review("2026-11-13", [mon], [{"id": a["id"], "action": "cancel"}])
+        self.assertEqual(json.loads(self.run_cli("plan", "2026-11-12", "--json").stdout)["entries"], [])
+        led = br.load_ledger(self.vault, "2026-11-12")["entries"][a["id"]]
+        self.assertEqual(led["replaced"]["action"], "done")
+
+    def test_blank_again_keeps_the_live_pending_reason(self):
+        a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
+        b = item("task:Ops/Tasks/Beta", target="Ops/Tasks/Beta.md")
+        self.review("2026-11-12", [a], [{"id": a["id"], "action": "do", "note": "?"}], applied=False)
+        self.run_cli("mark", "2026-11-12", a["id"], "--result", "awaiting", "--summary", "which?",
+                     "--fingerprint", self.fp_of("2026-11-12", a["id"]))
+        mon = self.nxt(self.carried("2026-11-12")[a["id"]])
+        self.review("2026-11-13", [mon, b], [{"id": b["id"], "action": "done"}])
+        got = self.carried("2026-11-13")[a["id"]]
+        self.assertEqual((got["reason"], got["held_summary"]), ("awaiting", "which?"))
+        # once the original review settles it, the row is plain unanswered with no stale answer
+        self.run_cli("mark", "2026-11-12", a["id"], "--result", "applied",
+                     "--fingerprint", got["previous"]["fingerprint"])
+        got = self.carried("2026-11-13")[a["id"]]
+        self.assertEqual((got["reason"], got["previous"]), ("unanswered", None))
+
+    def test_old_unapplied_deferral_comes_back_when_due(self):
+        fu = item("followup:2026-10-20:10:9999aaaa", kind="followup", section="10", text="Chase the quote")
+        self.review("2026-10-20", [fu], [{"id": fu["id"], "action": "defer", "params": {"date": "2026-11-13"}}],
+                    applied=False)
+        b = item("task:Ops/Tasks/Beta", target="Ops/Tasks/Beta.md")
+        self.review("2026-11-12", [b], [{"id": b["id"], "action": "done"}])
+        got = self.carried("2026-11-12")[fu["id"]]
+        self.assertEqual((got["reason"], got["carried_from"]), ("unapplied", "2026-10-20"))
+
+    def test_keep_with_an_instruction_can_be_pending(self):
+        a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
+        b = item("task:Ops/Tasks/Beta", target="Ops/Tasks/Beta.md")
+        self.review("2026-11-12", [a, b], [{"id": a["id"], "action": "keep", "note": "draft a reply to Sam"},
+                                           {"id": b["id"], "action": "keep"}], applied=False)
+        got = self.carried("2026-11-12")
+        self.assertEqual(got[a["id"]]["reason"], "unapplied")
+        self.assertEqual(got[b["id"]]["reason"], "keep")
+
+    def test_malformed_chain_is_rejected(self):
+        bad = item("task:Ops/Tasks/Alpha", previous={"date": DATE, "action": "done", "result": "unapplied",
+                                                      "fingerprint": "f" * 40, "chain": 3})
+        self.assertTrue(any("previous.chain" in p for p in br.validate_items(items_doc([bad]))))
+        self.assertEqual(br.pending_links({"result": "unapplied", "chain": 3, "date": DATE, "fingerprint": "x"}),
+                         [{"date": DATE, "fingerprint": "x"}])
 
     def test_lookback_finds_an_older_unapplied_review(self):
         a = item("task:Ops/Tasks/Alpha", target="Ops/Tasks/Alpha.md")
