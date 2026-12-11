@@ -225,12 +225,25 @@
   // Abbreviations whose period does not end a sentence ("St. Jude", "Dr. Ng", "e.g. this").
   const ABBREV_RE = /(?:^|[\s(])(?:St|Dr|Mr|Mrs|Ms|Prof|vs|etc|e\.g|i\.e|cf|approx|No|Fig|Figs|Jr|Sr|Inc|Ltd|Co|al|[A-Z])$/;
 
+  // [start, end) spans of the Markdown tokens renderMd draws (code, links, bold, italics):
+  // a split inside one would leave half a token on each side.
+  function tokenSpans(text) {
+    const re = new RegExp(MD_RE.source, "g"), out = [];
+    let m;
+    while ((m = re.exec(text))) out.push([m.index, re.lastIndex]);
+    return out;
+  }
+  function inToken(spans, i) {
+    return spans.some(function (sp) { return i > sp[0] && i < sp[1]; });
+  }
+
   // Index just past the last sentence break in text[0:end], or -1. A break is ". ", "! ",
   // "? " or "; " (or an em-dash aside) followed by the next sentence; abbreviations are skipped.
   function lastBreak(text, end) {
-    const re = /([.!?;])\s+(?=\S)|\s\u2014\s(?=\S)/g;
+    const re = /([.!?;])(?:\*\*|\*|\)|\])?\s+(?=\S)|\s\u2014\s(?=\S)/g, spans = tokenSpans(text);
     let found = -1, m;
     while ((m = re.exec(text)) && m.index < end) {
+      if (inToken(spans, re.lastIndex - 1)) continue;
       if (m[1] === "." && ABBREV_RE.test(text.slice(Math.max(0, m.index - 8), m.index))) continue;
       if (re.lastIndex > end) continue;
       // Not inside brackets: the rest must not close more than it opens ("(...; talk in January)?").
@@ -243,9 +256,10 @@
 
   // Index just past the first sentence break, or -1 (same rules as lastBreak).
   function firstBreak(text) {
-    const re = /([.!?;])\s+(?=\S)/g;
+    const re = /([.!?;])(?:\*\*|\*|\)|\])?\s+(?=\S)/g, spans = tokenSpans(text);
     let m;
     while ((m = re.exec(text))) {
+      if (inToken(spans, re.lastIndex - 1)) continue;
       if (m[1] === "." && ABBREV_RE.test(text.slice(Math.max(0, m.index - 8), m.index))) continue;
       return re.lastIndex;
     }
@@ -273,8 +287,15 @@
       title = lead[0];
       context = text.slice(lead[0].length).replace(/^\s*(?:\u2014|-|:|,)\s*/, "");
     } else if (text) {
-      const dash = text.indexOf(" " + DASH + " ");
-      const colon = text.search(/:\s/);
+      const spans = tokenSpans(text);
+      const firstOutside = function (re) {
+        const g = new RegExp(re.source, "g");
+        let m;
+        while ((m = g.exec(text))) if (!inToken(spans, m.index)) return m.index;
+        return -1;
+      };
+      const dash = firstOutside(/ \u2014 /);
+      const colon = firstOutside(/:\s/);
       const sentence = firstBreak(text);
       if (dash > 0 && dash <= 90) { title = text.slice(0, dash); context = text.slice(dash + 3); }
       // A colon after a real subject ("Penn Workday says ...: details"), not a prefix like "New task:".
