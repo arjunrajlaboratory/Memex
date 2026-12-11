@@ -462,7 +462,6 @@ class TestRowActions(VaultCase):
         doc = self.write_items([row, dec])
         self.assertEqual(br.validate_items(doc), [])
         self.assertEqual(br.load_items(self.vault, DATE)["items"][1]["actions"], br.KIND_ACTIONS["decision"])
-        # an older answer may still use "do" on a decision row
         self.save([{"id": row["id"], "action": "done"}, {"id": dec["id"], "action": "do", "note": "yes"}])
         plan = json.loads(self.run_cli("plan", DATE, "--json").stdout)
         by = {e["id"]: e for e in plan["entries"]}
@@ -470,12 +469,27 @@ class TestRowActions(VaultCase):
         self.assertEqual(by[row["id"]]["route"], "close-task")
         self.assertEqual(by[dec["id"]]["label"], "")
         self.assertIn("DONE \u201cClose it\u201d", self.run_cli("plan", DATE).stdout)
-        # labels and propose reach the page; a title-only row keeps propose but not labels
-        payload_items = [{**row, "sensitivity": "private"}]
-        kept, _ = br.redact_items(payload_items, "titles")
-        self.assertEqual(kept[0].get("propose"), "done")
+        # the wording is saved with the answer: a regenerated form cannot change what was chosen
+        fp = by[row["id"]]["fingerprint"]
+        self.write_items([dict(row, labels={"done": "Mark finished"}), dec])
+        e = {x["id"]: x for x in json.loads(self.run_cli("plan", DATE, "--json").stdout)["entries"]}[row["id"]]
+        self.assertEqual((e["label"], e["fingerprint"]), ("Close it", fp))
+        # an answer the row no longer offers is refused
+        with self.assertRaises(br.ReviewError):
+            br.normalize_answers({"answers": [{"id": dec["id"], "action": "yes"}]}, br.load_items(self.vault, DATE), DATE)
+        # title-only rows drop labelled pills (their meaning is in the withheld wording) and labels
+        kept, _ = br.redact_items([{**row, "sensitivity": "private"}], "titles")
+        self.assertEqual(kept[0]["actions"], ["keep", "draft"])
+        self.assertNotIn("propose", kept[0])
         self.assertNotIn("labels", kept[0])
         self.assertIn("labels", br.PAYLOAD_FIELDS)
+
+    def test_labels_count_for_sensitivity(self):
+        (self.vault / "Atlas/People").mkdir(parents=True, exist_ok=True)
+        (self.vault / "Atlas/People/Robin Park.md").write_text("---\ntype: person\nsensitivity: private\n---\n")
+        row = item("proposal:x", kind="proposal", text="Reply to the seminar invite", sensitivity="normal",
+                   actions=["draft", "skip"], labels={"draft": "Ask [[Robin Park]]"})
+        self.assertEqual(br.effective_sensitivity(row, br.NoteIndex(self.vault)), "private")
 
     def test_extra_actions_only_where_allowed(self):
         bad = item("task:Ops/Tasks/Alpha", actions=["yes", "no"])

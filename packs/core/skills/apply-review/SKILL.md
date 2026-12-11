@@ -61,7 +61,7 @@ The plan lists every answer that is not yet in the ledger, each with its `id`, d
 
 The plan's `held` list names answers an earlier run left open: `awaiting` (held for a question to the user, which is in `summary`) or `failed`. They are not re-applied automatically. If the user has answered a held question in this conversation, apply that row now and `mark` it with the `held` entry's `fingerprint`; the new result replaces the held one. Otherwise repeat the question in the batched question at the end. If `entries` and `held` are both empty, everything was already applied; say so and stop.
 
-Treat the `route` as the default and the hard rules below as binding. A plan entry's `label` is the wording the row showed on that pill ("Close it", "Offer Zoom"), when the briefing gave it one: read it as part of the answer. For `draft`, `do` and `yes` in particular, it often says what to draft or do. A note that asks for more than the pill says changes the route to `agent` (see Step 3).
+Treat the `route` as the default and the hard rules below as binding. A plan entry's `label` is the wording the row showed on that pill ("Close it", "Offer Zoom") when the user answered, saved with the answer: read it as part of the answer. For `draft`, `do` and `yes` in particular, it often says what to draft or do. A note that asks for more than the pill says changes the route to `agent` (see Step 3).
 
 ## Step 2 — Order the work
 
@@ -111,7 +111,7 @@ Before each change, re-read the target note. If it is already in the state the a
 
 Every direct frontmatter edit above also bumps `updated:` and gets its own `log.md` line (Step 5). Every owning skill writes its own log line; do not add a second one.
 
-**Items that came from comms.** When an applied answer has `signal` or `threads` (a reconcile Tier-B proposal shown in § 0), also update [[reconcile-from-comms]]'s ledger and checkbox for it (`confirmed+applied`, or `skipped` for a `keep`/`skip`), so a later standalone reconcile run does not propose it again.
+**Items that came from comms.** When an applied answer has `signal` or `threads` (a reconcile Tier-B proposal shown in § 0), also update [[reconcile-from-comms]]'s ledger and checkbox for it (`confirmed+applied`, or `skipped` for a decline: `keep`, `skip`, `no` or `decline`), so a later standalone reconcile run does not propose it again.
 
 ### "Do it" answers
 

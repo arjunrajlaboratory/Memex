@@ -73,7 +73,7 @@ Run these reads in parallel — one message, multiple tool calls. Read only what
 3. **Waiting-for / I-owe items** — tasks and commitments flagged as `waiting`.
 4. **Unprocessed inbox captures** — `Inbox/` top level (excluding `README.md` and the system slots `_filed/`, `_journal/`, `comms/`, and `reviews/` — none of them are captures).
 5. **Calendar events** — `Ops/Calendars/` for today + the next 7 days. (If a calendar-connector read is available and recently authorized, pull from there too — but the vault copy is the source of truth.)
-6. **Agent jobs** — `Agents/Jobs/*.md` where `status` in `[ready, needs_review]`.
+6. **Agent jobs** — `Agents/Jobs/*.md` where `status` in `[ready, needs_review]`, except a job the user deferred in a review to a date still ahead (it comes back through carryover as `defer_due` when that date arrives).
 7. **Due trackers** — `Atlas/Trackers/*.md` where `status: active` AND `next_check <= <date>`.
 8. **Fresh digests** — tracker digest notes where `run_at >= <date> - 1` AND `material: true` AND
    `status: complete`. Never surface a `partial` or `failed` write-ahead digest.
@@ -294,9 +294,11 @@ The briefing review form is built from a structured copy of the briefing's actio
 | `file`, `ingest`, `dismiss` | File, Ingest, Dismiss | Capture triage (`dismiss` also on trackers) | capture |
 | `decide` | Decide | Record the decision written in the note | decision |
 
-Defaults when `actions` is omitted: task `do done defer waiting rescope cancel keep`; proposal `do create_task skip`; person `do touched push agenda create_task keep`; project `do bump pause drop keep`; capture `do file ingest dismiss`; tracker `do defer dismiss keep`; followup `do done defer create_task drop`; decision `yes no decide defer create_task drop`; job `do skip keep`; item `do done defer create_task drop keep`. `python3 scripts/briefing_review.py validate` rejects an action the kind does not allow.
+A carried row whose `previous` answer is still pending (it has a `result`) keeps that answer's action among its pills, with the same label if it had one, so the form can offer it back.
 
-Examples: a § 0 "Close it?" task → `"actions": ["done", "cancel", "keep", "defer"], "labels": {"done": "Close it", "cancel": "Not needed"}, "propose": "done"`. "Reply to Malay: decline, or offer another day?" (proposal) → `"actions": ["decline", "draft", "skip"], "labels": {"draft": "Offer another day"}, "propose": "decline"`. A § 11 "Join the grant as co-I?" → the decision defaults with `"propose": "yes"`. A § 0 Letter → `["done", "do", "defer", "keep"]` with `{"done": "Submitted"}`. A fresh tracker digest → `["do", "create_task", "drop"]`.
+Defaults when `actions` is omitted: task `do done defer waiting rescope cancel keep`; proposal `do create_task skip`; person `do touched push agenda create_task keep`; project `do bump pause drop keep`; capture `do file ingest dismiss`; tracker `do defer dismiss keep`; followup `do done defer create_task drop`; decision `do decide defer create_task drop`; job `do skip keep`; item `do done defer create_task drop keep`. `python3 scripts/briefing_review.py validate` rejects an action the kind does not allow.
+
+Examples: a § 0 "Close it?" task → `"actions": ["done", "cancel", "keep", "defer"], "labels": {"done": "Close it", "cancel": "Not needed"}, "propose": "done"`. "Reply to Malay: decline, or offer another day?" (proposal) → `"actions": ["decline", "draft", "skip"], "labels": {"draft": "Offer another day"}, "propose": "decline"`. A § 11 "Join the grant as co-I?" (a yes/no decision) → `["yes", "no", "defer", "create_task"]` with `"propose": "yes"`; an open one like "Choose a sequencing vendor" keeps the decision defaults. A § 0 Letter → `["done", "do", "defer", "keep"]` with `{"done": "Submitted"}`. A fresh tracker digest → `["do", "create_task", "drop"]`.
 
 **The Today header (`context`).** Add a top-level `context` object next to `items`. The review form shows it above the rows, so the form can stand in for the briefing page. It is read-only: it is never answered, exported or applied, and it does not change any item id.
 
