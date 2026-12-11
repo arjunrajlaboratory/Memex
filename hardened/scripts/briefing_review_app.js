@@ -220,6 +220,104 @@
     return words.length > 80 ? words.slice(0, 80) : words;
   }
 
+  // ---------------------------------------------------------------- row text: item / context / question
+
+  // Abbreviations whose period does not end a sentence ("St. Jude", "Dr. Ng", "e.g. this").
+  const ABBREV_RE = /(?:^|[\s(])(?:St|Dr|Mr|Mrs|Ms|Prof|vs|etc|e\.g|i\.e|cf|approx|No|Fig|Figs|Jr|Sr|Inc|Ltd|Co|al|[A-Z])$/;
+
+  // [start, end) spans of the Markdown tokens renderMd draws (code, links, bold, italics):
+  // a split inside one would leave half a token on each side.
+  function tokenSpans(text) {
+    const re = new RegExp(MD_RE.source, "g"), out = [];
+    let m;
+    while ((m = re.exec(text))) out.push([m.index, re.lastIndex]);
+    return out;
+  }
+  function inToken(spans, i) {
+    return spans.some(function (sp) { return i > sp[0] && i < sp[1]; });
+  }
+
+  // Index just past the last sentence break in text[0:end], or -1. A break is ". ", "! ",
+  // "? " or "; " (or an em-dash aside) followed by the next sentence; abbreviations are skipped.
+  function lastBreak(text, end) {
+    const re = /([.!?;])(?:\*\*|\*|\)|\])?\s+(?=\S)|\s\u2014\s(?=\S)/g, spans = tokenSpans(text);
+    let found = -1, m;
+    while ((m = re.exec(text)) && m.index < end) {
+      if (inToken(spans, re.lastIndex - 1)) continue;
+      if (m[1] === "." && ABBREV_RE.test(text.slice(Math.max(0, m.index - 8), m.index))) continue;
+      if (re.lastIndex > end) continue;
+      // Not inside brackets: the rest must not close more than it opens ("(...; talk in January)?").
+      const rest = text.slice(re.lastIndex, end);
+      if ((rest.match(/[)\]]/g) || []).length > (rest.match(/[(\[]/g) || []).length) continue;
+      found = re.lastIndex;
+    }
+    return found;
+  }
+
+  // Index just past the first sentence break, or -1 (same rules as lastBreak).
+  function firstBreak(text) {
+    const re = /([.!?;])(?:\*\*|\*|\)|\])?\s+(?=\S)/g, spans = tokenSpans(text);
+    let m;
+    while ((m = re.exec(text))) {
+      if (inToken(spans, re.lastIndex - 1)) continue;
+      if (m[1] === "." && ABBREV_RE.test(text.slice(Math.max(0, m.index - 8), m.index))) continue;
+      return re.lastIndex;
+    }
+    return -1;
+  }
+
+  // Split a row's Markdown into {title, context, ask}: the item itself (its leading
+  // [[wikilink]], code span, or first clause), what the briefing says about it, and the
+  // question it puts to the user. `item.ask` wins; otherwise a trailing question is
+  // split off the text. The text is never reworded, only divided.
+  function splitRow(item) {
+    let text = (item.text || "").trim();
+    if (item.carried_from) text = text.replace(/\s*\(carried from \d{4}-\d{2}-\d{2}\)\s*$/, "");
+    let ask = typeof item.ask === "string" ? item.ask.trim() : "";
+    if (ask) {
+      if (text.slice(-ask.length) === ask) text = text.slice(0, -ask.length).trim();
+    } else if (/\?(?:\*\*|\*|_)?$/.test(text)) {
+      // A trailing question, possibly in emphasis ("**Close it?**"): cut before its opening marker.
+      const close = (/(\*\*|\*|_)$/.exec(text) || [""])[0];
+      let qEnd = text.length - 1 - close.length;
+      if (close) {
+        const open = text.lastIndexOf(close, qEnd - 1);
+        if (open === 0 || (open > 0 && /\s/.test(text[open - 1]))) qEnd = open;
+      }
+      const cut = lastBreak(text, qEnd);
+      ask = (cut >= 0 ? text.slice(cut) : text).trim();
+      text = cut >= 0 ? text.slice(0, cut).trim() : "";
+    }
+    let title = "", context = text, whole = false;
+    let lead = /^(\*\*)?(\[\[[^\[\]]+?\]\]|`[^`]+`)(\*\*)?/.exec(text);
+    // "**[[Alpha]] needs review**": the link sits inside a longer bold span; keep it whole.
+    if (lead && !!lead[1] !== !!lead[3]) lead = null;
+    if (lead) {
+      title = lead[0];
+      context = text.slice(lead[0].length).replace(/^\s*(?:\u2014|:|,|-(?=\s))\s*/, "");
+    } else if (text) {
+      const spans = tokenSpans(text);
+      const firstOutside = function (re) {
+        const g = new RegExp(re.source, "g");
+        let m;
+        while ((m = g.exec(text))) if (!inToken(spans, m.index)) return m.index;
+        return -1;
+      };
+      const dash = firstOutside(/ \u2014 /);
+      const colon = firstOutside(/:\s/);
+      const sentence = firstBreak(text);
+      if (dash > 0 && dash <= 90) { title = text.slice(0, dash); context = text.slice(dash + 3); }
+      // A colon after a real subject ("Penn Workday says ...: details"), not a prefix like "New task:".
+      else if (colon >= 24 && colon <= 90 && (sentence < 0 || colon < sentence)) { title = text.slice(0, colon); context = text.slice(colon + 1); }
+      else if (sentence > 0 && sentence <= 110) { title = text.slice(0, sentence).trim(); context = text.slice(sentence); }
+      else { title = text; context = ""; whole = true; }
+    } else if (ask) {
+      title = ask; ask = "";  // the whole row is the question
+    }
+    context = context.trim();
+    return { title: title.trim(), context: context, ask: ask, whole: whole || !context };
+  }
+
   // ---------------------------------------------------------------- state
 
   // state: {[id]: {action, params, note, raw}}; raw = what was typed in the param box.
@@ -582,19 +680,28 @@
       }
     });
 
-    const text = renderMd(item.text, h("span", { class: "rv-text" }));
+    const parts = splitRow(item);
     const tags = [];
     if (item.also_in && item.also_in.length) {
       tags.push(h("span", { class: "rv-tag", text: "also in " + item.also_in.map(function (s) { return s === "asks" ? FLAG : SECT + s; }).join(", ") }));
     }
     if (item.kind !== kindMode && item.kind !== "item") tags.push(h("span", { class: "rv-kind", text: item.kind }));
     if (item.private) tags.push(h("span", { class: "rv-kind", text: "private" }));
-    const body = h("div", { class: "rv-body" },
+    const titleEl = h("div", { class: "rv-item" },
       h("p", { class: "rv-line" }, h("span", { class: "rv-n", text: String(item.n) }),
-        item.label ? h("span", { class: "rv-label", text: item.label }) : null, text, tags));
+        item.label ? h("span", { class: "rv-label", text: item.label }) : null,
+        renderMd(parts.title, h("span", { class: "rv-text rv-title-text" })), tags));
+    const body = h("div", { class: "rv-body" });
+    if (parts.context) body.appendChild(h("p", { class: "rv-ctx" }, renderMd(parts.context, h("span", { class: "rv-text" }))));
     (item.detail || []).forEach(function (d) {
       body.appendChild(renderMd(d, h("div", { class: "rv-detail" }, HOOK + " ")));
     });
+    const askEl = h("div", { class: "rv-ask" });
+    if (parts.ask) askEl.appendChild(renderMd(parts.ask, h("span", { class: "rv-text" })));
+    if (item.propose && (item.actions || []).indexOf(item.propose) >= 0) {
+      askEl.appendChild(h("div", { class: "rv-suggest" }, "Suggested: ",
+        h("span", { class: "rv-suggest-label rv-g-" + groupOf(item.propose), text: pillLabel(item, item.propose) })));
+    }
     const metaBits = [];
     if (item.carried_from) metaBits.push(h("span", { class: "rv-carried", text: "carried from " + fmtDay(item.carried_from) }));
     if (reusable(item)) {
@@ -605,8 +712,9 @@
 
     r.note = h("textarea", { class: "rv-note", rows: "1", placeholder: "Note" + ELL, "aria-label": "Note for row " + item.n });
     r.note.addEventListener("input", function () { onNote(item.id); });
-    r.row = h("div", { class: "rv-row", "data-id": item.id, "data-n": item.n }, pills, body,
-      h("div", { class: "rv-notewrap" }, r.note));
+    r.base = "rv-row" + (askEl.childNodes.length ? "" : " rv-no-ask") + (parts.whole ? " rv-whole" : "");
+    r.row = h("div", { class: r.base, "data-id": item.id, "data-n": item.n },
+      titleEl, body, askEl, pills, h("div", { class: "rv-notewrap" }, r.note));
     r.row.addEventListener("click", function (ev) {
       if (ev.target.closest("a, button, input, textarea")) return;
       if (window.getSelection && String(window.getSelection())) return;
@@ -702,7 +810,7 @@
     if (!r) return;
     Object.keys(r.pills).forEach(function (a) { r.pills[a].setAttribute("aria-pressed", e.action === a ? "true" : "false"); });
     const isAnswered = answered(e);
-    r.row.className = "rv-row" + (isAnswered ? " rv-answered rv-g-" + groupOf(e.action) : "") + (currentId === id ? " rv-focus" : "");
+    r.row.className = r.base + (isAnswered ? " rv-answered rv-g-" + groupOf(e.action) : "") + (currentId === id ? " rv-focus" : "");
     if (r.note.value !== (e.note || "")) r.note.value = e.note || "";
     autogrow(r.note);
     const p = paramOf(e.action);

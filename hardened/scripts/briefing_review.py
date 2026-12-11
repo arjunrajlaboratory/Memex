@@ -144,7 +144,7 @@ INDEX_SKIP_DIRS = {"node_modules", "quartz", "outputs", "public", "__pycache__"}
 
 # Payload fields the client needs (status/due/signal/threads are already in `text`).
 PAYLOAD_FIELDS = ("id", "n", "section", "section_title", "label", "group", "kind", "target",
-                  "text", "detail", "also_in", "actions", "labels", "propose", "carried_from", "previous")
+                  "text", "ask", "detail", "also_in", "actions", "labels", "propose", "carried_from", "previous")
 
 
 class ReviewError(Exception):
@@ -1029,7 +1029,7 @@ def _item_problems(item, seen):
         val = item.get(key)
         if val is not None and (not isinstance(val, list) or not all(isinstance(v, str) for v in val)):
             out.append(f"{key} must be a list of strings")
-    for key in ("section_title", "label", "group", "target", "status", "due", "signal", "carried_from"):
+    for key in ("section_title", "label", "group", "target", "status", "due", "signal", "carried_from", "ask"):
         if item.get(key) is not None and not isinstance(item[key], str):
             out.append(f"{key} must be a string")
     if item.get("sensitivity") is not None and item["sensitivity"] not in SENSITIVITIES:
@@ -2127,15 +2127,16 @@ def _strictest(values):
 
 
 def row_chunks(item):
-    """The Markdown strings a row shows: its text, pill labels and detail lines."""
+    """The Markdown strings a row shows: its text, question, pill labels and detail lines."""
     labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
-    chunks = [item.get("text", "")] + list(labels.values()) + list(item.get("detail") or [])
+    ask = item.get("ask") if isinstance(item.get("ask"), str) else ""
+    chunks = [item.get("text", ""), ask] + list(labels.values()) + list(item.get("detail") or [])
     return [c for c in chunks if isinstance(c, str)]
 
 
 def effective_sensitivity(item, index):
     """Strictest of the item's own `sensitivity`, its target note's frontmatter, and
-    every note wikilinked from its text, pill labels or detail that resolves. Unknown -> private.
+    every note wikilinked from its text, question, pill labels or detail that resolves. Unknown -> private.
     The agent-written value is never trusted on its own."""
     values = [item.get("sensitivity")]
     target = item.get("target")
@@ -2151,7 +2152,7 @@ def effective_sensitivity(item, index):
 
 
 # Fields a redacted (title-only) private row keeps on the artifact surface.
-# `labels` is left out: a row's own pill wording can name people or details.
+# `labels` and `ask` are left out: a row's own wording can name people or details.
 TITLE_ONLY_FIELDS = ("id", "n", "section", "label", "kind", "actions", "propose", "also_in", "carried_from")
 
 
