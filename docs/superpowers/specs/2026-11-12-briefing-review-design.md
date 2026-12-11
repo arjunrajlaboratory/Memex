@@ -74,8 +74,10 @@ in the Memex Desktop Inbox (which skips `_filed/`, `_journal/`, `comms/` and `re
 Rules:
 
 - Required per item: `id`, `section`, `kind`, `text`. Everything else is optional. `actions` defaults
-  from `kind`; a custom list must start with `do` and only narrow the kind's own actions (anything
-  else is a validation error, so `plan` can always route it). `text` and `detail` are the briefing's Markdown (wikilinks kept).
+  from `kind`; a custom list may pick and order any action the kind allows (anything else is a
+  validation error, so `plan` can always route it), with optional per-row `labels` and a
+  `propose`d answer. (Originally a custom list had to start with `do` and only narrow the defaults;
+  rows now choose pills that match their own question.) `text` and `detail` are the briefing's Markdown (wikilinks kept).
 - `id` is `<kind>:<target without .md>` when the item has a target note (stable across days);
   otherwise `<kind>:<date>:<section>:<8-hex sha1 of plain_text(text)>` (wikilinks kept), which is
   per-day. The daily-briefing skill never computes it by hand: it runs `briefing_review.py id`,

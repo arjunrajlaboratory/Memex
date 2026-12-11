@@ -191,8 +191,11 @@ async function main() {
       await page.click("#review-root .rv-btn-primary", { force: true });
       check("Submit with no answers does nothing and says why", (await page.textContent("#review-root .rv-status")).includes("Answer at least one row")
         && await page.$eval("#review-root", (r) => r.querySelector(".rv-export").hidden && r.querySelector(".rv-next").hidden));
-      check("'Do it' is the first pill on every row", await page.$$eval("#review-root .rv-row", (rows) =>
-        rows.every((r) => r.querySelector(".rv-pill").getAttribute("data-action") === "do")));
+      check("each row's first pill is its kind's first default ('Yes' on decisions, else 'Do it')",
+        await page.$$eval("#review-root .rv-row", (rows) => rows.every((r) => {
+          const it = window.__REVIEW__.items.find((x) => x.id === r.getAttribute("data-id"));
+          return r.querySelector(".rv-pill").getAttribute("data-action") === (it.kind === "decision" ? "yes" : "do");
+        })));
       const link = await page.$eval(`${row(1)} .rv-text a`, (a) => a.href);
       check("wikilinks link to the site with the slug rule", link === `${SITE}/Ops/Tasks/Send-revised-budget-to-Dana`, link);
       const link13 = await page.$eval(`${row(13)} .rv-text a`, (a) => a.getAttribute("href"));
@@ -262,7 +265,7 @@ async function main() {
       check("answered counter", (await counter(page)) === "4", await counter(page));
 
       // Yesterday chip re-applies the previous answer.
-      check("yesterday chip shown", (await page.textContent(`${row(8)} .rv-chip`)).startsWith("yesterday: DEFER"));
+      check("yesterday chip shown", (await page.textContent(`${row(8)} .rv-chip`)).startsWith("yesterday: Defer"));
       await page.click(`${row(8)} .rv-note`);
       await page.keyboard.press("Alt+r");
       check("Alt+R re-applies yesterday's answer", JSON.stringify(await pressed(page, 8)) === '["defer"]');

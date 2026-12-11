@@ -422,6 +422,13 @@ body {
   border-color: var(--rv-accent);
   color: var(--rv-accent);
 }
+/* The answer the briefing suggests for this row: drawn in its own colour, a weight up. */
+#review-root .rv-pill.rv-propose {
+  border-color: var(--g);
+  color: var(--g);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--g);
+}
 #review-root .rv-row.rv-answered .rv-pill:not([aria-pressed="true"]):not(:hover):not(:focus-visible) {
   opacity: .55;
 }

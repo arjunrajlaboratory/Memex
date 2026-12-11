@@ -266,7 +266,37 @@ The briefing review form is built from a structured copy of the briefing's actio
 | `sensitivity` | Inherited from the target note's `sensitivity:` (`normal`, `private`, `sensitive`). Use `private` when there is no target or the field is missing, and `sensitive` for anything a comms digest marked `[sensitive — summarized]`. Never lower it. (The artifact build does not trust this field alone: it takes the strictest of it, the target note's frontmatter, and any linked note's.) |
 | `also_in` | When the same `id` would appear in more than one section, emit it once — at its first appearance — and list the other section numbers here (`["3"]`). |
 | `carried_from`, `previous` | Carried items only, from Step 2a. |
-| `actions` | Omit to get the kind's default pills. Set it only to *narrow* that list: a § 0 Letter becomes `["do", "done", "defer", "keep"]` (`done` = submitted); a fresh tracker digest becomes `["do", "create_task", "drop"]`. Never add an action the kind does not have, and keep `do` first. |
+| `actions`, `labels`, `propose` | The answer pills for this row. See **Choosing a row's pills** below. Omit all three for a row whose kind's default pills already fit. |
+
+**Choosing a row's pills.** The pills are the possible answers to what the row asks, so pick them per row, in the row's own terms, instead of leaving every row on its kind's defaults. A row that ends "Close it?" should offer **Close it**, not "Do it".
+
+- **`actions`** — up to 9, in order, from the actions the kind allows. Put the answer you are proposing first (it gets Alt+1), then the realistic alternatives, then an escape (`keep`, `skip`, `defer`). Four to six is usually right; leave out pills that make no sense for this row.
+- **`labels`** — `{action: "wording"}` for any pill whose default label does not match the question (at most 24 characters). The label is display only: what the answer does is still the action's meaning below, so pick the action first, then word it. `{"done": "Close it"}` on a "Close it?" row; `{"cancel": "Not needed"}`; `{"draft": "Offer Zoom"}` on "Decline, or offer Zoom?"; `{"create_task": "Track it"}`.
+- **`propose`** — the action you recommend, drawn highlighted. It is never pre-selected; an unanswered row still means "leave as is".
+
+| action | default label | means | allowed on |
+| --- | --- | --- | --- |
+| `do` | Do it | Agent does the work the row describes (ends at `needs_review`) | every kind |
+| `done` | Done | Already done: close it | task, followup, item |
+| `cancel` | Cancel | Close as not needed | task |
+| `defer` | Defer (date) | Move its date | task, tracker, followup, decision, item, proposal, job |
+| `waiting` | Waiting (who) | Now waiting on someone | task, item |
+| `rescope` | Re-scope | Edit the task as the note says | task |
+| `keep` | Keep | Leave it; ask again tomorrow | task, person, project, tracker, job, item, followup, decision |
+| `create_task` | Make task (title) | Create a Task | proposal, person, followup, decision, item, task, project, capture, tracker |
+| `skip` | Skip | Don't do the proposal | proposal, job |
+| `drop` | Drop | Dismiss it | project, followup, decision, item |
+| `yes` / `no` | Yes / No | Answer the row's yes/no question. On a decision: decide that way (and, for yes, set up what the row says a yes entails). Elsewhere `yes` = do what the row proposes, `no` = don't | decision, proposal, capture, item |
+| `draft` | Draft reply | Draft the message the row proposes (never sent) | task, proposal, person, capture, followup, item |
+| `accept` / `decline` | Accept / Decline | Draft an acceptance or a decline of the request or invitation (never sent) | proposal, person, capture, item |
+| `touched`, `push`, `agenda` | Touched, Push (date), Agenda | Person bookkeeping | person |
+| `bump`, `pause` | Bump review (date), Pause | Project bookkeeping | project |
+| `file`, `ingest`, `dismiss` | File, Ingest, Dismiss | Capture triage (`dismiss` also on trackers) | capture |
+| `decide` | Decide | Record the decision written in the note | decision |
+
+Defaults when `actions` is omitted: task `do done defer waiting rescope cancel keep`; proposal `do create_task skip`; person `do touched push agenda create_task keep`; project `do bump pause drop keep`; capture `do file ingest dismiss`; tracker `do defer dismiss keep`; followup `do done defer create_task drop`; decision `yes no decide defer create_task drop`; job `do skip keep`; item `do done defer create_task drop keep`. `python3 scripts/briefing_review.py validate` rejects an action the kind does not allow.
+
+Examples: a § 0 "Close it?" task → `"actions": ["done", "cancel", "keep", "defer"], "labels": {"done": "Close it", "cancel": "Not needed"}, "propose": "done"`. "Reply to Malay: decline, or offer another day?" (proposal) → `"actions": ["decline", "draft", "skip"], "labels": {"draft": "Offer another day"}, "propose": "decline"`. A § 11 "Join the grant as co-I?" → the decision defaults with `"propose": "yes"`. A § 0 Letter → `["done", "do", "defer", "keep"]` with `{"done": "Submitted"}`. A fresh tracker digest → `["do", "create_task", "drop"]`.
 
 **The Today header (`context`).** Add a top-level `context` object next to `items`. The review form shows it above the rows, so the form can stand in for the briefing page. It is read-only: it is never answered, exported or applied, and it does not change any item id.
 

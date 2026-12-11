@@ -126,7 +126,7 @@ anything else is `item`), and `text` (the briefing's Markdown, wikilinks kept). 
 reconcile-sourced items, inherit `sensitivity` from the target (default `private`; the artifact build re-checks the note's
 frontmatter and never trusts this field alone), list other
 sections in `also_in` instead of repeating an item, mark carried items with `carried_from` and
-`previous`, and set `actions` only to narrow the kind's default. Add a top-level `context` object
+`previous`, and `actions` / `labels` / `propose` to fit each row's question (see the skill's "Choosing a row's pills"). Add a top-level `context` object
 for the review's Today header: `summary` (the summary paragraph, with `summary_sensitivity`),
 `outcomes` (§1, each with the `item_ids` of the rows it depends on and its §12 `starter`),
 `calendar` (today only: `start`/`end` as `HH:MM` or `all_day`, `title`, `prep`, wikilinked `people`),
