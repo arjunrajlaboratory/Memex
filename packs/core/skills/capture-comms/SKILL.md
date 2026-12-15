@@ -285,8 +285,13 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    - **Always read the `slack_always_read` conversations.** Search can miss a conversation
      entirely, so it cannot reveal which DMs it never surfaced. For every conversation id in
      `slack_always_read` (Step 0), call `slack_read_channel` with the same epoch `oldest`/`latest`
-     window bounds whether or not search returned it, following `next_cursor` until it is absent, and merge the result with the searched
-     conversations by conversation id before classifying. If a listed conversation cannot be read,
+     window bounds whether or not search returned it, following `next_cursor` until it is
+     absent, and merge the result with the searched conversations by conversation id before
+     classifying. Channel history lists top-level messages only: call `slack_read_thread` on every
+     returned message that has replies, and on every thread search surfaced in that conversation.
+     A reply inside the window to a parent posted before the window can still be invisible to
+     both; unless the connector exposes those replies, record "thread replies to pre-window
+     parents" for that conversation as a `coverage gap`. If a listed conversation cannot be read,
      record it and its window as a `coverage gap`.
    - **Propose, never edit, the list.** When this run finds an active 1:1 or small-group DM with a
      loop-relevant item that is not in `slack_always_read`, add one entry under
@@ -434,7 +439,9 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
         `end_time` set to the day slice bounds. Its output lists every changed row with
         contributors, edit source (`mcp`, `notion_ai`, `database_automation`, or similar), and
         exact timestamps, and is not capped at 50. If a response is too large to return, bisect
-        the time range and enumerate both halves.
+        the time range and enumerate both halves. Stop bisecting when a half is no smaller than
+        the connector's finest time unit or returns the same oversized batch (many rows changed
+        at one timestamp): record that data source and interval as a `coverage gap` and go on.
      3. **By editor set.** Rerun the still-capped slice with `edited_by_user_ids` set to the
         workspace members from `notion-get-users` other than the bulk authors found at level 2,
         always including the owner. While a response is still capped, halve the editor list and
@@ -443,31 +450,34 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
         excluded bulk authors on their own (`edited_by_user_ids` set to them), split the same way:
         level 2 enumerated only their dominant data sources, so their edits anywhere else are
         covered only by this query. Every part still capped here is in the residual gap, even when
-        all the other parts came back under the cap.
+        all the other parts came back under the cap. The `notion-get-users` roster can also miss
+        editors (guests, integrations, former members); edits by editors outside the roster and
+        outside the enumerated data sources are not covered by any query, so a day slice completed
+        at level 3 always records them as a residual `coverage gap`.
 
      Record in `## Coverage` (`scanned:`) which level made each day slice complete. Whatever is
      still capped after level 3 is the residual `coverage gap`, named by teamspace, date, and
-     editor set (for example, a single editor's capped day, or the bulk authors' edits outside
-     the enumerated data sources).
+     editor set (for example, a single editor's capped day, the bulk authors' edits outside the
+     enumerated data sources, or editors outside the roster).
    - **Always enumerate declared bulk sources.** For every data source in `notion_bulk_sources`
      (Step 0), call `notion-get-version-changes` over each day slice of the window whether or not
-     search was capped, bisecting when a response is too large. For each bulk source and day
-     slice, also call it with `authors` set to `["user://<owner's Notion user id>"]`: that
-     returns the owner's own edits with exact timestamps, the strongest close signals, and stays small on a bulk day. Count bulk rows
-     as noise by author and edit source in `## Filtered as noise` (for example, "212 rows edited
+     search was capped, bisecting as level 2 does, with the same stopping rule. For each bulk
+     source and day slice, also call it with `authors` set to `["user://<owner's Notion user id>"]`: that
+     returns the owner's own edits with exact timestamps, the strongest close signals, and
+     stays small on a bulk day. Count bulk rows as noise by author and edit source in `## Filtered as noise` (for example, "212 rows edited
      by X via MCP"). Raise an action item from a bulk row only when the row names the owner with an
      explicit ask, or when the owner is its author and the edit fulfills a captured request. For
      rows enumerated this way, the version-changes output is the page-edit history with actor ids
      and timestamps, so the edit-history gap below does not apply to them.
    - **Discover comment-only activity independently when possible.** A comment or resolution may
      not change its parent page's `last_edited_time`, so page search alone cannot prove comment
-     coverage. If the connector exposes a read-only, workspace-wide comment/activity listing,
-     enumerate and paginate it over the same bounded slices and add every referenced page id to
-     the global map. Otherwise add the **comment watch list** to the global map on every run:
-     every page id in the `↳ thread:` fields of the `notion.md` digests from the last 14 days,
-     every page in `notion_watch_pages`, and (already there) every page fetched this run. The
-     next bullet reads comments once per unique page in the map, so a watched page's comments
-     are read whether or not it was edited, and never twice. Then write `notion.md` as
+     coverage. On every run, add the **comment watch list** to the global map: every page id in
+     the `↳ thread:` fields of the `notion.md` digests from the last 14 days, every page in
+     `notion_watch_pages`, and (already there) every page fetched this run. The next bullet reads
+     comments once per unique page in the map, so a watched page's comments are read whether or
+     not it was edited, and never twice. If the connector also exposes a read-only,
+     workspace-wide comment/activity listing, enumerate and paginate it over the same bounded
+     slices and add every referenced page id to the global map. Otherwise write `notion.md` as
      partial and record this explicit `coverage gap`: comment-only activity on pages neither on
      the watch list nor returned by the last-edited search was undiscoverable for the full window.
      Preserve positive page/comment hits, but never use this partial scope as negative evidence.
@@ -528,18 +538,30 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    `_config/overrides.md` `## Comms capture` (Step 0). A typical rule: a teammate said they are
    adding pages that ask the owner for information, that no action is needed yet, and that they
    are flagging it in case the owner's agents pick it up. An item that matches a rule goes under
-   `## Threads worth routing`, tagged `[standing FYI: <rule>]`, with a `↳ thread:` source
-   locator line, never under `## Action items`, until the rule's lift condition is met. The rules
-   never suppress the owner's own close signals. Without these rules, every one of those pages
-   would become a task.
+   `## Threads worth routing`, tagged `[standing FYI: <rule>]`, never under `## Action items`,
+   until the rule's lift condition is met. Give it two locator lines: `↳ thread:` (the parent:
+   email thread id, Slack conversation id, Notion page id, or Jira issue key) and `↳ request:`
+   (the request itself: email message id, Slack conversation id plus message ts, Notion
+   discussion/comment id, or Jira comment id). The rules never suppress the owner's own close
+   signals. Without these rules, every one of those pages would become a task.
 
-   **Recover deferred FYI items when a rule lifts.** A deferred request may see no new activity
-   after its rule lifts, so the scan window alone would never revisit it. On every run, collect
-   the `[standing FYI: …]` entries from the same source's digests of the last 14 days. For each
-   whose rule has lifted (by date, or by a later message this run actually read), or whose rule
-   is no longer in `## Comms capture`, re-read its source through the `↳ thread:` locator,
-   apply the communication-loop invariant through read time, and classify it normally in this
-   run's digest. Deduplicate by locator so one request never yields two action items.
+   **Carry deferred FYI items forward until they are resolved.** A deferred request may see no
+   new activity after its rule lifts, so the scan window alone would never revisit it. On every
+   run, read the `[standing FYI: …]` entries of the most recent prior digest for the same source
+   (they carry every deferral still open, however old) and merge them with this run's new
+   deferrals, deduplicated by `↳ request:`. For each one:
+   - If its rule has lifted (by date, or by a later message this run actually read) or is no
+     longer in `## Comms capture`, re-read the request through `↳ request:` and `↳ thread:`,
+     apply the communication-loop invariant through read time, classify it normally in this
+     digest, and do not carry it forward again.
+   - If a later owner reply or resolution has superseded it, retire it: list it once under
+     `## Filtered as noise` as resolved, and do not carry it forward.
+   - Otherwise copy it unchanged into this digest's `## Threads worth routing`, so it stays
+     pending.
+
+   One request therefore yields at most one action item, and no deferral ages out unseen. If a
+   prior digest cannot be read, record "deferred FYI items not carried forward" as a
+   `coverage gap`.
 
 8. **Write the per-source files (idempotent).** First, run the **completeness self-check for every
    enabled source or stream**. Retry a recoverable gap before writing; if auth, rate limits, tool
