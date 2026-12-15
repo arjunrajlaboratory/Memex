@@ -48,6 +48,7 @@ ENGINE_FILE_CLASSES = {"framework", "hybrid"}
 DRIVE_RE = re.compile(r"^[A-Za-z]:")
 SOURCES_CONFIG_PATH = "_config/sources.md"
 SOURCES_CONFIG_ADDED_STREAMS = ("notion", "jira")
+SOURCES_CONFIG_ADDED_LISTS = ("slack_always_read", "notion_bulk_sources", "notion_watch_pages")
 
 
 def assert_safe_rel_path(rel: str, origin: str) -> None:
@@ -368,6 +369,53 @@ def migrate_sources_config_text(current: str, staged: str) -> tuple[str, list[st
     if not rows:
         return current, []
     if end > 0 and lines[end - 1] and not lines[end - 1].endswith(("\n", "\r")):
+        lines[end - 1] += newline
+    lines[end:end] = rows
+    return "".join(lines), added
+
+
+def _frontmatter_end(lines: list[str]) -> int | None:
+    if not lines or lines[0].strip() != "---":
+        return None
+    return next(
+        (index for index in range(1, len(lines)) if lines[index].strip() == "---"),
+        None,
+    )
+
+
+def migrate_sources_config_lists(current: str, staged: str) -> tuple[str, list[str]]:
+    """Append newly supported top-level capture lists, empty, to the frontmatter.
+
+    A key is added only when the staged seed carries it as an empty top-level list
+    and the current frontmatter has no top-level key of that name. Like the stream
+    migration, a nonstandard seed is declined, and everything already present stays
+    byte-for-byte unchanged.
+    """
+    if _standard_stream_mapping(current) is None:
+        return current, []
+    lines = current.splitlines(keepends=True)
+    end = _frontmatter_end(lines)
+    staged_lines = staged.splitlines()
+    staged_end = _frontmatter_end(staged.splitlines(keepends=True))
+    if end is None or staged_end is None:
+        return current, []
+
+    newline = "\r\n" if any(line.endswith("\r\n") for line in lines) else "\n"
+    rows: list[str] = []
+    added: list[str] = []
+    for name in SOURCES_CONFIG_ADDED_LISTS:
+        key = re.compile(rf"^{re.escape(name)}\s*:")
+        if any(key.match(lines[index]) for index in range(1, end)):
+            continue
+        empty = re.compile(rf"^{re.escape(name)}:\s*\[\]\s*$")
+        if not any(empty.match(staged_lines[index]) for index in range(1, staged_end)):
+            continue
+        rows.append(f"{name}: []{newline}")
+        added.append(name)
+
+    if not rows:
+        return current, []
+    if lines[end - 1] and not lines[end - 1].endswith(("\n", "\r")):
         lines[end - 1] += newline
     lines[end:end] = rows
     return "".join(lines), added
@@ -1017,7 +1065,8 @@ def classify_update(
                 pass  # A nonstandard seed is user-owned; decline rather than rewrite it.
             else:
                 migrated_text, added_streams = migrate_sources_config_text(current_text, staged_text)
-                if added_streams:
+                migrated_text, added_lists = migrate_sources_config_lists(migrated_text, staged_text)
+                if added_streams or added_lists:
                     migrated_path = work_dir / "migrated" / rel
                     migrated_path.parent.mkdir(parents=True, exist_ok=True)
                     migrated_path.write_bytes(migrated_text.encode("utf-8"))
@@ -1025,8 +1074,9 @@ def classify_update(
                     entry.update(
                         {
                             "resolution": "auto-migrated",
-                            "migration": "add-disabled-source-streams",
+                            "migration": "add-sources-config-defaults",
                             "added_streams": added_streams,
+                            "added_lists": added_lists,
                             "migrated_path": migrated_path.as_posix(),
                         }
                     )

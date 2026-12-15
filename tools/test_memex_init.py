@@ -170,6 +170,13 @@ class TestSourcesConfigYaml(unittest.TestCase):
         self.assertIn("Treat missing sent-mail evidence for them as", out)
         self.assertIn("source-native read-only verification block", out)
 
+    def test_capture_lists_are_seeded_empty_in_frontmatter(self):
+        out = sources_config_yaml(["email", "slack", "notion"], "local", "2026-12-15")
+        frontmatter = out.split("---\n", 2)[1]
+        for key in ("slack_always_read", "notion_bulk_sources", "notion_watch_pages"):
+            self.assertIn(f"\n{key}: []\n", "\n" + frontmatter)
+            self.assertIn(f"`{key}`", out.split("---\n", 2)[2])
+
     def test_calendar_carries_minimal_mode_when_enabled(self):
         out = sources_config_yaml(["calendar"], "remote", "2026-06-04")
         self.assertIn("mode: minimal", out)

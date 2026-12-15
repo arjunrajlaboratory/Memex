@@ -40,7 +40,7 @@ These rules apply to any prose written for the user or for people they correspon
 
 The vault has two kinds of durable customization:
 
-- **User data and config** live in `Atlas/`, `Ops/`, `Inbox/`, `Drafts/`, `Raw/`, `outputs/`, and `_config/`. The engine update flow never rewrites user data. Its only automatic config edits are narrow, documented, idempotent schema migrations: for example, appending newly supported source-stream rows as disabled while preserving existing rows and prose. `_config/overrides.md` and `_config/sources.md` take precedence over framework defaults when a skill or workflow needs local preferences.
+- **User data and config** live in `Atlas/`, `Ops/`, `Inbox/`, `Drafts/`, `Raw/`, `outputs/`, and `_config/`. The engine update flow never rewrites user data. Its only automatic config edits are narrow, documented, idempotent schema migrations: for example, appending newly supported source-stream rows as disabled, or empty capture lists, while preserving existing rows and prose. `_config/overrides.md` and `_config/sources.md` take precedence over framework defaults when a skill or workflow needs local preferences.
 - **Framework files** live in `.claude/skills/`, `_schemas/`, `_templates/`, `_workflows/`, `Agents/Prompts/`, `scripts/`, `quartz/`, `AGENTS.md`, and `CLAUDE.md`. Treat them as engine-owned and read-only by default. If you edit them in place, that is a local fork: the next `/update` will detect it and ask/merge instead of silently overwriting it.
 
 Prefer putting standing local behavior in `_config/overrides.md` over editing framework files.
@@ -60,7 +60,7 @@ Prefer putting standing local behavior in `_config/overrides.md` over editing fr
 | `Agents/` | all agents | jobs, runs, prompts (paste-able), approvals |
 | `Drafts/` | executors, librarian, user | git-tracked staging area for finalize-later text drafts (LLM prose, code, reports). Text is committed; heavy binaries are gitignored. Promote finished drafts into typed `Atlas/` notes, then archive/delete the draft. |
 | `outputs/` | executors | generated **binary** artifacts (report PDFs, letterhead `.docx`, CV PDFs). Folder + `README.md` tracked; contents (`outputs/**`) gitignored — don't commit binaries. |
-| `_config/` | user (curated), setup wizard | instance config the skills read. `_config/sources.md` records which streams (`email`/`slack`/`calendar`/`notion`/`jira`) the default daily loop-closing flow checks + the git mode. Missing Notion/Jira rows are appended disabled during a standard `memex-update`. `_config/overrides.md` records local behavior that takes precedence over framework defaults. |
+| `_config/` | user (curated), setup wizard | instance config the skills read. `_config/sources.md` records which streams (`email`/`slack`/`calendar`/`notion`/`jira`) the default daily loop-closing flow checks + the git mode. Missing Notion/Jira rows are appended disabled, and missing capture lists (`slack_always_read`, `notion_bulk_sources`, `notion_watch_pages`) are appended empty, during a standard `memex-update`. `_config/overrides.md` records local behavior that takes precedence over framework defaults. |
 | `_schemas/` | engine-owned; user forks are surfaced by `/update` | governance rules; prefer local exceptions in `_config/overrides.md` |
 | `_templates/` | engine-owned; user forks are surfaced by `/update` | one per most types (a few — e.g. idea, letter, grant — are schema-only) |
 | `_workflows/` | engine-owned; user forks are surfaced by `/update` | step-by-step workflow prompts |

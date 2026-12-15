@@ -337,6 +337,15 @@ If the file is absent, skills default to email + slack enabled, Notion + Jira di
 calendar planning-only. The connectors themselves are claude.ai MCP connectors you grant in
 your client; capture stays empty (never errors) until a stream is connected.
 
+The same frontmatter holds three capture lists that `capture-comms` reads on every run and never
+edits (an absent key means an empty list): `slack_always_read` (Slack conversation ids read in
+full whether or not search surfaces them), `notion_bulk_sources` (Notion `collection://` data
+sources that get bulk edit passes, enumerated with `notion-get-version-changes`), and
+`notion_watch_pages` (Notion pages whose comments are re-read every run). `memex-update` appends
+any missing list, empty. Standing FYI rules ("no action needed yet" items) go in an optional
+`## Comms capture` section of `_config/overrides.md`; matching items are routed, not raised as
+action items, until the rule lifts.
+
 Setup also offers a **git mode**: `local` (default — git, no remote), `none` (no git, no
 history), or `remote` (git + a remote you push to). With `remote`, note that raw comms under
 `Inbox/` are gitignored and never push, but reconciled facts (closed tasks, Person notes,

@@ -251,12 +251,90 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
         )
         self.assertRegex(
             notion_step,
-            r"(?is)otherwise write `notion\.md` as partial.{0,300}coverage\s+gap",
+            r"(?is)otherwise read the \*\*comment watch list\*\*.{0,600}"
+            r"write `notion\.md` as\s+partial.{0,120}coverage\s+gap",
         )
         self.assertRegex(
             notion_step,
             r"(?is)comment-only activity.{0,180}undiscoverable for the full window",
         )
+
+    def test_notion_capped_day_slices_are_partitioned_not_accepted(self):
+        notion_step = numbered_step(self.skill, 6)
+        self.assertRegex(notion_step, r"(?is)capped day slice is not coverage")
+        teamspace = notion_step.index("**By teamspace.**")
+        data_source = notion_step.index("**By data source.**")
+        editors = notion_step.index("**By editor set.**")
+        self.assertLess(teamspace, data_source)
+        self.assertLess(data_source, editors)
+        self.assertIn("notion-get-teams", notion_step)
+        self.assertIn("teamspace_id", notion_step)
+        self.assertRegex(
+            notion_step, r"(?is)notion-get-version-changes.{0,200}collection://.{0,120}start_time"
+        )
+        self.assertRegex(notion_step, r"(?is)bisect")
+        self.assertIn("edited_by_user_ids", notion_step)
+        self.assertRegex(
+            notion_step,
+            r"(?is)which level made each day slice complete.{0,200}residual `coverage gap`"
+            r".{0,80}teamspace, date, and\s+editor set",
+        )
+        hard_rules = self.skill.split("## Output shape", 1)[0]
+        self.assertRegex(hard_rules, r"(?is)no cursor.{0,200}partition")
+
+    def test_notion_bulk_sources_and_owner_edits_use_version_changes(self):
+        notion_step = numbered_step(self.skill, 6)
+        bulk = notion_step.split("**Always enumerate declared bulk sources.**", 1)[1]
+        bulk = bulk.split("\n   - **", 1)[0]
+        self.assertIn("notion_bulk_sources", bulk)
+        self.assertIn("notion-get-version-changes", bulk)
+        self.assertRegex(bulk, r"(?is)`authors`.{0,80}owner")
+        self.assertRegex(bulk, r"(?is)noise by author and edit source")
+        self.assertRegex(bulk, r"(?is)action item.{0,120}names the owner.{0,80}explicit ask")
+
+    def test_notion_comment_watch_list_narrows_the_comment_gap(self):
+        notion_step = numbered_step(self.skill, 6)
+        watch = notion_step.split("**comment watch list**", 1)[1]
+        self.assertRegex(watch, r"(?is)`↳ thread:`.{0,120}last 14 days")
+        self.assertIn("notion_watch_pages", watch)
+        self.assertRegex(watch, r"(?is)every page fetched this run")
+        self.assertRegex(watch, r"(?is)neither on\s+the watch list nor returned by the last-edited search")
+
+    def test_notion_tool_loading_includes_partition_tools(self):
+        load_step = numbered_step(self.skill, 2)
+        notion_line = next(line for line in load_step.splitlines() if "notion-search" in line)
+        self.assertIn("notion-get-teams", notion_line)
+        self.assertIn("notion-get-version-changes", notion_line)
+
+    def test_slack_always_read_list_is_read_and_only_proposed(self):
+        slack_step = numbered_step(self.skill, 4)
+        self.assertRegex(
+            slack_step, r"(?is)every conversation id in\s+`slack_always_read`.{0,80}slack_read_channel"
+        )
+        self.assertRegex(slack_step, r"(?is)not in `slack_always_read`.{0,200}Threads worth routing")
+        self.assertRegex(slack_step, r"(?i)never edit the config")
+        completeness = numbered_step(self.skill, 8)
+        self.assertRegex(completeness, r"(?is)For Slack.{0,500}slack_always_read")
+
+    def test_standing_fyi_rules_route_instead_of_raising_action_items(self):
+        intake = numbered_step(self.skill, 0)
+        self.assertRegex(intake, r"(?is)`## Comms capture`.{0,80}_config/overrides\.md|"
+                         r"_config/overrides\.md`.{0,40}`## Comms capture`")
+        for key in ("slack_always_read", "notion_bulk_sources", "notion_watch_pages"):
+            self.assertIn(key, intake)
+        classify = numbered_step(self.skill, 7)
+        self.assertRegex(
+            classify,
+            r"(?is)`## Threads worth routing`.{0,40}tagged\s+`\[standing FYI: <rule>\]`"
+            r".{0,40}never under `## Action items`.{0,80}lift condition",
+        )
+
+    def test_notion_completeness_check_covers_partition_and_watch_list(self):
+        completeness = numbered_step(self.skill, 8)
+        notion = completeness.split("For Notion", 1)[1].split("\n   6. ", 1)[0]
+        self.assertRegex(notion, r"(?i)was the comment watch list read")
+        self.assertRegex(notion, r"(?is)every capped day slice partitioned")
+        self.assertIn("notion_bulk_sources", notion)
 
     def test_notion_scan_classifies_actors_privately_and_read_only(self):
         notion_step = numbered_step(self.skill, 6)

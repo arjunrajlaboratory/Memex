@@ -178,3 +178,23 @@ table row, 25 core skills, `review_surface` override key, Inbox system slots) an
 `packs.json` (`apply-review` registered), `tools/memex_bake.py` (the `_config/overrides.md` seed
 documents `review_surface`; seeds are write-once, so existing vaults never get that text and every
 skill treats an absent key as `auto`), `tools/test_skill_contracts.py`.
+
+# Backport checklist — 2026-12-15 capture-comms Notion cap partition (issue #67)
+
+This file is derive-managed. Mirror it into the source vault before the next `tools/derive.py`
+run; otherwise derivation will drop the cap partition, bulk-source, watch-list, always-read and
+standing-FYI rules while the engine contract tests stay behind.
+
+| Engine file changed here | Source-vault location | What to mirror |
+| --- | --- | --- |
+| `packs/core/skills/capture-comms/SKILL.md` | `.claude/skills/capture-comms/SKILL.md` | Partition a capped Notion day slice (teamspace, then data source via `notion-get-version-changes`, then editor set) and name the residual gap; always enumerate `notion_bulk_sources` and the owner's own edits with version-changes, counting bulk rows as noise by author and edit source; re-read comments on a watch list (`↳ thread:` pages from the last 14 days, `notion_watch_pages`, pages fetched this run); read every `slack_always_read` conversation and propose, never add, new ones; route items matching a standing FYI rule from `_config/overrides.md` `## Comms capture`; load `notion-get-teams` and `notion-get-version-changes`; extend the Slack and Notion self-checks. |
+
+Engine-owned, no mirror needed: `tools/memex_bake.py` seeds `slack_always_read: []`,
+`notion_bulk_sources: []` and `notion_watch_pages: []` in `_config/sources.md` and documents the
+optional `## Comms capture` section in the `_config/overrides.md` seed. Seeds are write-once, so
+`tools/memex_update.py` appends any missing capture list, empty, to an existing
+`_config/sources.md` frontmatter in the same recorded, undoable migration that adds missing
+streams (now `add-sources-config-defaults`, with `added_lists` in the plan). The overrides seed is
+not migrated; the skill treats an absent `## Comms capture` section as no rules.
+The hand-curated installed contracts (`hardened/contract/CLAUDE.base.md` and
+`hardened/contract/AGENTS.base.md`) document the three lists and the migration.
