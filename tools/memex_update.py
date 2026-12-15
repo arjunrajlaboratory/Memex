@@ -404,8 +404,9 @@ def migrate_sources_config_lists(current: str, staged: str) -> tuple[str, list[s
     rows: list[str] = []
     added: list[str] = []
     for name in SOURCES_CONFIG_ADDED_LISTS:
-        if any(name in lines[index] for index in range(1, end)):
-            continue  # Present in any form (quoted, commented): never risk a duplicate key.
+        declared = re.compile(rf"""^\s*(?:#\s*)?["']?{re.escape(name)}["']?\s*:""")
+        if any(declared.match(lines[index]) for index in range(1, end)):
+            continue  # Declared in any form (quoted, commented): never risk a duplicate key.
         empty = re.compile(rf"^{re.escape(name)}:\s*\[\]\s*$")
         if not any(empty.match(staged_lines[index]) for index in range(1, staged_end)):
             continue

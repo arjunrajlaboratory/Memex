@@ -305,6 +305,7 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
         self.assertIn("notion-get-version-changes", bulk)
         self.assertRegex(bulk, r"(?is)`authors`.{0,80}owner")
         self.assertRegex(bulk, r"(?is)noise by author and edit source")
+        self.assertRegex(bulk, r"(?is)into the global map by page id")
         self.assertRegex(bulk, r"(?is)action item.{0,120}names the owner.{0,80}explicit ask")
 
     def test_notion_comment_watch_list_narrows_the_comment_gap(self):
@@ -358,6 +359,9 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
         self.assertRegex(classify, r"(?is)including a partial\s+digest for an unavailable source")
         self.assertRegex(classify, r"(?is)A rule lifts only on a date it names or when the owner removes it")
         self.assertRegex(classify, r"(?is)page edit the page id plus its edit timestamp")
+        self.assertRegex(classify, r"(?is)one exception to the in-window rule")
+        self.assertRegex(classify, r"(?is)retries reading each digest\s+named in such a gap")
+        self.assertRegex(classify, r"(?is)initial fields the issue key plus `created`")
 
     def test_notion_completeness_check_covers_partition_and_watch_list(self):
         completeness = numbered_step(self.skill, 8)

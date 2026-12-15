@@ -468,8 +468,11 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
      search was capped, bisecting as level 2 does, with the same stopping rule. For each bulk
      source and day slice, also call it with `authors` set to `["user://<owner's Notion user id>"]`: that
      returns the owner's own edits with exact timestamps, the strongest close signals, and
-     stays small on a bulk day. Count bulk rows as noise by author and edit source in `## Filtered as noise` (for example, "212 rows edited
-     by X via MCP"). Raise an action item from a bulk row only when the row names the owner with an
+     stays small on a bulk day. Merge every row these calls return, and every row level 2
+     enumerated, into the global map by page id, deduplicated against search results. Count bulk
+     rows as noise by author and edit source in `## Filtered as noise` (for example, "212 rows
+     edited by X via MCP"); a row with an owner mention or an owner-authored edit is fetched and
+     classified like any page in the map. Raise an action item from a bulk row only when the row names the owner with an
      explicit ask, or when the owner is its author and the edit fulfills a captured request. For
      rows enumerated this way, the version-changes output is the page-edit history with actor ids
      and timestamps, so the edit-history gap below does not apply to them.
@@ -549,8 +552,9 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    Slack conversation id, Notion page id, or Jira issue key) and `↳ request:` (the event itself:
    email message id; Slack conversation id plus message ts; Notion discussion/comment id, or for
    a page edit the page id plus its edit timestamp; Jira comment id, or for an assignment,
-   transition, or field mention the issue key plus its changelog/history id). The rules never suppress the owner's own close
-   signals. Without these rules, every one of those pages would become a task.
+   transition, or field mention the issue key plus its changelog/history id, or for a mention
+   in an issue's initial fields the issue key plus `created` and the field id). The rules never
+   suppress the owner's own close signals. Without these rules, every one of those pages would become a task.
 
    **Carry deferred FYI items forward until they are resolved.** A deferred request may see no
    new activity after its rule lifts, so the scan window alone would never revisit it. On every
@@ -560,7 +564,9 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    - If its rule has lifted (its date has passed, or it is no longer in `## Comms capture`),
      re-read the request through `↳ request:` and `↳ thread:`, apply the communication-loop
      invariant through read time, classify it normally in this digest, and do not carry it
-     forward again. If the re-read fails, keep carrying it forward and record a `coverage gap`.
+     forward again. This is the one exception to the in-window rule of Steps 3-6: a lifted
+     deferral is emitted even though its event predates the window, with its original event
+     timestamp in `↳ signal:` and `lifted: <date or rule removed>` added to that line. If the re-read fails, keep carrying it forward and record a `coverage gap`.
    - If a later owner reply or resolution has superseded it, retire it: list it once under
      `## Filtered as noise` as resolved, and do not carry it forward.
    - Otherwise copy it unchanged into this digest's `## Threads worth routing`, so it stays
@@ -569,7 +575,9 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    Carry pending entries forward in every digest written for the source, including a partial
    digest for an unavailable source (Step 2), so the chain never breaks. One request therefore
    yields at most one action item, and no deferral ages out unseen. If a prior digest cannot be
-   read, record "deferred FYI items not carried forward" as a `coverage gap`.
+   read, record "deferred FYI items not carried forward from <that digest's path>" as a
+   `coverage gap`, and copy that gap forward too. Every later run retries reading each digest
+   named in such a gap, recovers its pending entries, and drops the gap once it succeeds.
 
 8. **Write the per-source files (idempotent).** First, run the **completeness self-check for every
    enabled source or stream**. Retry a recoverable gap before writing; if auth, rate limits, tool

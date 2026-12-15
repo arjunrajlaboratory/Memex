@@ -316,6 +316,15 @@ streams:
         self.assertEqual(streams_added, ["notion", "jira"])
         self.assertIn("  second part\n---\n", streams)
 
+    def test_similar_names_and_values_do_not_block_a_missing_key(self):
+        current = self.OLD_CONFIG.replace(
+            "custom_setting: keep-me\n",
+            "custom_setting: keep-me\nnotion_watch_pages_backup: [abc]\n"
+            "notes: configure slack_always_read later\n",
+        )
+        migrated, added = migrate_sources_config_lists(current, self.STAGED_WITH_LISTS)
+        self.assertEqual(added, ["slack_always_read", "notion_bulk_sources", "notion_watch_pages"])
+
     def test_capture_lists_keep_crlf_newlines(self):
         current = self.OLD_CONFIG.replace("\n", "\r\n")
         migrated, added = migrate_sources_config_lists(current, self.STAGED_WITH_LISTS)
