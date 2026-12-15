@@ -10,6 +10,7 @@ from memex_update import (
     classify_update,
     detect_renames,
     fill_new_answers,
+    migrate_sources_config_lists,
     migrate_sources_config_text,
     missing_required_tokens,
     plan_update_paths,
@@ -257,6 +258,80 @@ streams:
         self.assertEqual(second_pass, migrated)
         self.assertEqual(second_added, [])
 
+    STAGED_WITH_LISTS = STAGED_CONFIG.removesuffix("---\n") + (
+        "slack_always_read: []\nnotion_bulk_sources: []\nnotion_watch_pages: []\n---\n"
+    )
+
+    def test_staged_fixture_carries_lists_at_the_end_of_frontmatter(self):
+        self.assertTrue(self.STAGED_WITH_LISTS.startswith("---\ntype: config"))
+        self.assertTrue(self.STAGED_WITH_LISTS.endswith("notion_watch_pages: []\n---\n"))
+
+    def test_adds_missing_capture_lists_and_is_idempotent(self):
+        current = self.OLD_CONFIG.replace(
+            "custom_setting: keep-me\n",
+            "custom_setting: keep-me\nslack_always_read: [D123, C456]\n",
+        )
+        migrated, added = migrate_sources_config_lists(current, self.STAGED_WITH_LISTS)
+        self.assertEqual(added, ["notion_bulk_sources", "notion_watch_pages"])
+        self.assertIn("slack_always_read: [D123, C456]\n", migrated)
+        self.assertNotIn("slack_always_read: []", migrated)
+        self.assertIn("custom_setting: keep-me\n", migrated)
+        self.assertIn("notion_bulk_sources: []\nnotion_watch_pages: []\n---\n", migrated)
+        self.assertTrue(migrated.endswith("# User-edited sources prose\n"))
+
+        second, second_added = migrate_sources_config_lists(migrated, self.STAGED_WITH_LISTS)
+        self.assertEqual(second, migrated)
+        self.assertEqual(second_added, [])
+
+    def test_capture_lists_follow_the_staged_seed_and_decline_nonstandard_configs(self):
+        self.assertEqual(
+            migrate_sources_config_lists(self.OLD_CONFIG, self.STAGED_CONFIG),
+            (self.OLD_CONFIG, []),
+        )
+        nonstandard = "---\nstreams:\n  email:\n    enabled: true\n---\n"
+        self.assertEqual(
+            migrate_sources_config_lists(nonstandard, self.STAGED_WITH_LISTS),
+            (nonstandard, []),
+        )
+
+    def test_capture_lists_never_duplicate_a_quoted_or_commented_key(self):
+        current = self.OLD_CONFIG.replace(
+            "custom_setting: keep-me\n",
+            'custom_setting: keep-me\n"slack_always_read": [D1]\n# notion_watch_pages: [abc]\n',
+        )
+        migrated, added = migrate_sources_config_lists(current, self.STAGED_WITH_LISTS)
+        self.assertEqual(added, ["notion_bulk_sources"])
+        self.assertEqual(migrated.count("slack_always_read"), 1)
+        self.assertEqual(migrated.count("notion_watch_pages"), 1)
+
+    def test_indented_separator_in_a_block_scalar_is_not_the_frontmatter_end(self):
+        current = self.OLD_CONFIG.replace(
+            "custom_setting: keep-me\n",
+            "custom_setting: keep-me\nnotes: |\n  first part\n  ---\n  second part\n",
+        )
+        migrated, added = migrate_sources_config_lists(current, self.STAGED_WITH_LISTS)
+        self.assertEqual(len(added), 3)
+        self.assertIn("  ---\n  second part\nslack_always_read: []\n", migrated)
+        streams, streams_added = migrate_sources_config_text(current, self.STAGED_CONFIG)
+        self.assertEqual(streams_added, ["notion", "jira"])
+        self.assertIn("  second part\n---\n", streams)
+
+    def test_similar_names_and_values_do_not_block_a_missing_key(self):
+        current = self.OLD_CONFIG.replace(
+            "custom_setting: keep-me\n",
+            "custom_setting: keep-me\nnotion_watch_pages_backup: [abc]\n"
+            "notes: configure slack_always_read later\n",
+        )
+        migrated, added = migrate_sources_config_lists(current, self.STAGED_WITH_LISTS)
+        self.assertEqual(added, ["slack_always_read", "notion_bulk_sources", "notion_watch_pages"])
+
+    def test_capture_lists_keep_crlf_newlines(self):
+        current = self.OLD_CONFIG.replace("\n", "\r\n")
+        migrated, added = migrate_sources_config_lists(current, self.STAGED_WITH_LISTS)
+        self.assertEqual(len(added), 3)
+        self.assertIn("notion_watch_pages: []\r\n---\r\n", migrated)
+        self.assertNotRegex(migrated, r"[^\r]\n")
+
     def test_declines_nonstandard_seed_instead_of_guessing(self):
         configs = {
             "no frontmatter": "# Sources\n\nUser-owned prose without frontmatter.\n",
@@ -366,6 +441,7 @@ streams:
             self.assertEqual(entry["disposition"], Disposition.SEED_PRESENT)
             self.assertEqual(entry["resolution"], "auto-migrated")
             self.assertEqual(entry["added_streams"], ["notion", "jira"])
+            self.assertEqual(entry["added_lists"], [])
 
             apply_safe_operations(
                 entries,

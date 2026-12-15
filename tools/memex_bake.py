@@ -309,6 +309,9 @@ mailboxes:
   other_sending_accounts: {_yaml_list(other_senders)}
 streams:
 {rows}
+slack_always_read: []
+notion_bulk_sources: []
+notion_watch_pages: []
 ---
 
 # Sources
@@ -329,6 +332,19 @@ connector registers under a different id, edit the `mcp:` values here.
   requires the Atlassian Rovo MCP connector.
 - **calendar** (`mode: minimal`) - a Task linked to a calendar event whose end-time
   has passed becomes a "confirm close?" item; no attendee / `last_contact` bumping.
+
+## Capture lists
+
+`capture-comms` reads these lists on every run. Empty lists are fine; it never edits them.
+
+- **`slack_always_read`** - Slack conversation ids (channels, 1:1 and group DMs) read with
+  `slack_read_channel` on every run, whether or not search surfaces them. When a run finds an
+  active DM with a loop-relevant item that is not listed, the digest proposes adding it.
+- **`notion_bulk_sources`** - Notion data source URLs (`collection://...`) known to get bulk
+  edit passes (CRMs, trackers). Each is enumerated with `notion-get-version-changes`, which
+  has no 50-result cap, and its bulk rows are counted as noise by author and edit source.
+- **`notion_watch_pages`** - Notion page ids whose comments are re-read on every run, so
+  comment-only activity on them is never missed.
 
 ## Email visibility
 
@@ -508,6 +524,11 @@ def _write_seed_files(target: pathlib.Path, answers: dict[str, Any], streams: li
         "- `briefing_open` - what opens after the daily briefing: `review` (the review form, "
         "with the day's outcomes and calendar on top), `both` (the briefing, then the form), "
         "`briefing`, or `none`.\n\n"
+        "Optional sections:\n\n"
+        "- `## Comms capture` - standing FYI rules for `capture-comms`: things you have been "
+        "told need no action yet, one bullet each, with the condition that lifts the rule. "
+        "Matching items are listed under `## Threads worth routing`, never as action items, "
+        "until the rule lifts.\n\n"
         "briefing_open: review\n"
     )
     # Seeds are write-once: never clobber an existing file (re-running init with

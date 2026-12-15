@@ -48,14 +48,16 @@ PY
 
 "$ENG/bin/memex-init" --target "$VAULT" --packs core --answers "$ENG/tests/fixtures/answers.core.json" >/dev/null
 # Simulate an existing vault whose write-once sources seed predates the
-# Notion/Jira rows, including user prose that the migration must preserve.
+# Notion/Jira rows and the capture lists, including user prose that the migration must preserve.
 python3 - "$VAULT/_config/sources.md" <<'PY'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 text = path.read_text()
 text = "".join(
     line for line in text.splitlines(keepends=True)
-    if not line.lstrip().startswith(("notion:", "jira:"))
+    if not line.lstrip().startswith(
+        ("notion:", "jira:", "slack_always_read:", "notion_bulk_sources:", "notion_watch_pages:")
+    )
 )
 text = text.replace("# Sources\n", "# Sources\n\nExisting user source note.\n", 1)
 assert "notion:" not in text and "jira:" not in text
@@ -100,6 +102,7 @@ grep -q "User-owned collision file" "$VAULT/.claude/skills/collision-skill/SKILL
 grep -q "notion: { enabled: false, mcp: claude_ai_Notion }" "$VAULT/_config/sources.md" || fail "update did not append disabled Notion stream"
 grep -q "jira: { enabled: false, mcp: claude_ai_Atlassian }" "$VAULT/_config/sources.md" || fail "update did not append disabled Jira stream"
 grep -q "Existing user source note." "$VAULT/_config/sources.md" || fail "sources migration clobbered user prose"
+grep -q "^notion_watch_pages: \[\]$" "$VAULT/_config/sources.md" || fail "update did not append empty capture lists"
 
 PLAN="$(ls "$VAULT"/.memex/update-work/0.2.0-*/plan.json)"
 python3 - "$PLAN" <<'PY'
@@ -117,6 +120,7 @@ migrations = [e for e in plan["entries"] if e.get("resolution") == "auto-migrate
 assert len(migrations) == 1, migrations
 assert migrations[0]["path"] == "_config/sources.md", migrations[0]
 assert migrations[0]["added_streams"] == ["notion", "jira"], migrations[0]
+assert migrations[0]["added_lists"] == ["slack_always_read", "notion_bulk_sources", "notion_watch_pages"], migrations[0]
 assert migrations[0]["applied"] is True, migrations[0]
 PY
 
