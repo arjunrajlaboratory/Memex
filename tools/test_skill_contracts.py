@@ -286,7 +286,8 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
         self.assertRegex(notion_step, r"(?is)single editor whose query is still capped.{0,120}coverage gap")
         self.assertRegex(notion_step, r"(?is)query the\s+excluded bulk authors on their own")
         self.assertRegex(notion_step, r"(?is)outside the roster.{0,200}residual `coverage gap`")
-        self.assertRegex(notion_step, r"(?is)Stop bisecting.{0,300}coverage gap")
+        self.assertRegex(notion_step, r"(?is)Stop bisecting only when an interval can no\s+longer be split.{0,200}coverage gap")
+        self.assertRegex(notion_step, r"(?is)more than one UTC\s+date.{0,120}one query per UTC date")
         self.assertRegex(notion_step, r"(?is)`page_size` at its maximum.{0,200}returns `page_size` results")
         self.assertRegex(
             notion_step,
@@ -345,15 +346,18 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
         self.assertRegex(
             classify,
             r"(?is)`## Threads worth routing`.{0,40}tagged\s+`\[standing FYI: <rule>\]`"
-            r".{0,80}never under `## Action items`.{0,80}lift condition",
+            r".{0,80}never under `## Action items`.{0,80}rule lifts",
         )
         self.assertRegex(classify, r"(?i)never\s+suppress the owner's own close\s+signals")
         self.assertRegex(
             classify,
             r"(?is)Carry deferred FYI items forward until they are resolved.{0,400}"
             r"most recent prior digest.{0,200}deduplicated by `↳ request:`.{0,400}"
-            r"classify it normally.{0,120}do not carry it forward",
+            r"classify it normally.{0,120}do not carry it\s+forward",
         )
+        self.assertRegex(classify, r"(?is)including a partial\s+digest for an unavailable source")
+        self.assertRegex(classify, r"(?is)A rule lifts only on a date it names or when the owner removes it")
+        self.assertRegex(classify, r"(?is)page edit the page id plus its edit timestamp")
 
     def test_notion_completeness_check_covers_partition_and_watch_list(self):
         completeness = numbered_step(self.skill, 8)

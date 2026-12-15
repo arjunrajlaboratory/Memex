@@ -181,8 +181,9 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    `write_jira` permission group. If any enabled server is unavailable (interactive auth absent —
    a documented caveat for headless/cron runs), **do not fail the whole run**: write that source's standard digest with
    `status: partial`, a `coverage gap` naming the full un-scanned window, and a
-   `> ⚠️ <source> unavailable this run (auth/connection)` note at the top. Then proceed with the
-   other sources. This is exactly the partial-failure case the per-source split exists to handle.
+   `> ⚠️ <source> unavailable this run (auth/connection)` note at the top, and copy that
+   source's pending `[standing FYI: …]` entries from its prior digest unchanged (Step 7). Then
+   proceed with the other sources. This is exactly the partial-failure case the per-source split exists to handle.
 
 3. **Scan mail — both directions** (only if `email` is enabled per Step 0). Use the [[email]] broad-search technique (don't start
    narrow; on Microsoft 365 use the connector's own search parameters, not Gmail operators). Cover sent AND received in the window:
@@ -425,8 +426,11 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
      all 50 results with rows of one data source and crowd out every other page edited that day.
      Pass `page_size` at its maximum (50) on every slice and partition query; a smaller default
      would hide the cap. A day slice counts as **capped** when it returns `page_size` results or
-     reports more results than it returned. Partition each capped day slice, in this
-     order, stopping at the first level that leaves no part capped:
+     reports more results than it returned. A query whose date range spans more than one UTC
+     date (the default 36-hour window does) is first split into one query per UTC date, with hits
+     filtered to the exact window; only a single-date slice that is still capped is partitioned.
+     Partition each capped day slice, in this order, stopping at the first level that leaves no
+     part capped:
      1. **By teamspace.** Call `notion-get-teams`, then rerun the day slice once per
         `teamspace_id`. A teamspace slice under the cap is complete for that teamspace. Pages
         outside every teamspace (private pages, or every page when the workspace has no
@@ -439,9 +443,9 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
         `end_time` set to the day slice bounds. Its output lists every changed row with
         contributors, edit source (`mcp`, `notion_ai`, `database_automation`, or similar), and
         exact timestamps, and is not capped at 50. If a response is too large to return, bisect
-        the time range and enumerate both halves. Stop bisecting when a half is no smaller than
-        the connector's finest time unit or returns the same oversized batch (many rows changed
-        at one timestamp): record that data source and interval as a `coverage gap` and go on.
+        the time range and enumerate both halves. Stop bisecting only when an interval can no
+        longer be split at the connector's time resolution (many rows changed at one timestamp):
+        record that data source and interval as a `coverage gap` and go on.
      3. **By editor set.** Rerun the still-capped slice with `edited_by_user_ids` set to the
         workspace members from `notion-get-users` other than the bulk authors found at level 2,
         always including the owner. While a response is still capped, halve the editor list and
@@ -539,10 +543,13 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    adding pages that ask the owner for information, that no action is needed yet, and that they
    are flagging it in case the owner's agents pick it up. An item that matches a rule goes under
    `## Threads worth routing`, tagged `[standing FYI: <rule>]`, never under `## Action items`,
-   until the rule's lift condition is met. Give it two locator lines: `↳ thread:` (the parent:
-   email thread id, Slack conversation id, Notion page id, or Jira issue key) and `↳ request:`
-   (the request itself: email message id, Slack conversation id plus message ts, Notion
-   discussion/comment id, or Jira comment id). The rules never suppress the owner's own close
+   until the rule lifts. A rule lifts only on a date it names or when the owner removes it from
+   `## Comms capture`; a message saying "now it needs action" is captured as a new request, not as
+   a lift. Give each deferred item two locator lines: `↳ thread:` (the parent: email thread id,
+   Slack conversation id, Notion page id, or Jira issue key) and `↳ request:` (the event itself:
+   email message id; Slack conversation id plus message ts; Notion discussion/comment id, or for
+   a page edit the page id plus its edit timestamp; Jira comment id, or for an assignment,
+   transition, or field mention the issue key plus its changelog/history id). The rules never suppress the owner's own close
    signals. Without these rules, every one of those pages would become a task.
 
    **Carry deferred FYI items forward until they are resolved.** A deferred request may see no
@@ -550,18 +557,19 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    run, read the `[standing FYI: …]` entries of the most recent prior digest for the same source
    (they carry every deferral still open, however old) and merge them with this run's new
    deferrals, deduplicated by `↳ request:`. For each one:
-   - If its rule has lifted (by date, or by a later message this run actually read) or is no
-     longer in `## Comms capture`, re-read the request through `↳ request:` and `↳ thread:`,
-     apply the communication-loop invariant through read time, classify it normally in this
-     digest, and do not carry it forward again.
+   - If its rule has lifted (its date has passed, or it is no longer in `## Comms capture`),
+     re-read the request through `↳ request:` and `↳ thread:`, apply the communication-loop
+     invariant through read time, classify it normally in this digest, and do not carry it
+     forward again. If the re-read fails, keep carrying it forward and record a `coverage gap`.
    - If a later owner reply or resolution has superseded it, retire it: list it once under
      `## Filtered as noise` as resolved, and do not carry it forward.
    - Otherwise copy it unchanged into this digest's `## Threads worth routing`, so it stays
      pending.
 
-   One request therefore yields at most one action item, and no deferral ages out unseen. If a
-   prior digest cannot be read, record "deferred FYI items not carried forward" as a
-   `coverage gap`.
+   Carry pending entries forward in every digest written for the source, including a partial
+   digest for an unavailable source (Step 2), so the chain never breaks. One request therefore
+   yields at most one action item, and no deferral ages out unseen. If a prior digest cannot be
+   read, record "deferred FYI items not carried forward" as a `coverage gap`.
 
 8. **Write the per-source files (idempotent).** First, run the **completeness self-check for every
    enabled source or stream**. Retry a recoverable gap before writing; if auth, rate limits, tool
