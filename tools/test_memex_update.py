@@ -294,6 +294,28 @@ streams:
             (nonstandard, []),
         )
 
+    def test_capture_lists_never_duplicate_a_quoted_or_commented_key(self):
+        current = self.OLD_CONFIG.replace(
+            "custom_setting: keep-me\n",
+            'custom_setting: keep-me\n"slack_always_read": [D1]\n# notion_watch_pages: [abc]\n',
+        )
+        migrated, added = migrate_sources_config_lists(current, self.STAGED_WITH_LISTS)
+        self.assertEqual(added, ["notion_bulk_sources"])
+        self.assertEqual(migrated.count("slack_always_read"), 1)
+        self.assertEqual(migrated.count("notion_watch_pages"), 1)
+
+    def test_indented_separator_in_a_block_scalar_is_not_the_frontmatter_end(self):
+        current = self.OLD_CONFIG.replace(
+            "custom_setting: keep-me\n",
+            "custom_setting: keep-me\nnotes: |\n  first part\n  ---\n  second part\n",
+        )
+        migrated, added = migrate_sources_config_lists(current, self.STAGED_WITH_LISTS)
+        self.assertEqual(len(added), 3)
+        self.assertIn("  ---\n  second part\nslack_always_read: []\n", migrated)
+        streams, streams_added = migrate_sources_config_text(current, self.STAGED_CONFIG)
+        self.assertEqual(streams_added, ["notion", "jira"])
+        self.assertIn("  second part\n---\n", streams)
+
     def test_capture_lists_keep_crlf_newlines(self):
         current = self.OLD_CONFIG.replace("\n", "\r\n")
         migrated, added = migrate_sources_config_lists(current, self.STAGED_WITH_LISTS)

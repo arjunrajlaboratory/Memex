@@ -260,7 +260,7 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
         )
         self.assertRegex(
             notion_step,
-            r"(?is)otherwise read the \*\*comment watch list\*\*.{0,600}"
+            r"(?is)otherwise add the \*\*comment watch list\*\*.{0,600}"
             r"write `notion\.md` as\s+partial.{0,120}coverage\s+gap",
         )
         self.assertRegex(
@@ -283,6 +283,9 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
         )
         self.assertRegex(notion_step, r"(?is)bisect")
         self.assertIn("edited_by_user_ids", notion_step)
+        self.assertRegex(notion_step, r"(?is)single editor whose query is still capped.{0,120}coverage gap")
+        self.assertRegex(notion_step, r"(?is)query the\s+excluded bulk authors on their own")
+        self.assertRegex(notion_step, r"(?is)`page_size` at its maximum.{0,200}returns `page_size` results")
         self.assertRegex(
             notion_step,
             r"(?is)which level made each day slice complete.{0,200}residual `coverage gap`"
@@ -304,6 +307,7 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
     def test_notion_comment_watch_list_narrows_the_comment_gap(self):
         notion_step = numbered_step(self.skill, 6)
         watch = notion_step.split("**comment watch list**", 1)[1]
+        self.assertRegex(watch, r"(?is)once per unique page")
         self.assertRegex(watch, r"(?is)`↳ thread:`.{0,120}last 14 days")
         self.assertIn("notion_watch_pages", watch)
         self.assertRegex(watch, r"(?is)every page fetched this run")
@@ -322,6 +326,8 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
         )
         self.assertRegex(slack_step, r"(?is)not in `slack_always_read`.{0,200}Threads worth routing")
         self.assertRegex(slack_step, r"(?i)never edit the config")
+        always = slack_step.split("**Always read the `slack_always_read` conversations.**", 1)[1]
+        self.assertRegex(always, r"(?is)next_cursor")
         completeness = numbered_step(self.skill, 8)
         self.assertRegex(completeness, r"(?is)For Slack.{0,500}slack_always_read")
 
@@ -335,7 +341,13 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
         self.assertRegex(
             classify,
             r"(?is)`## Threads worth routing`.{0,40}tagged\s+`\[standing FYI: <rule>\]`"
-            r".{0,40}never under `## Action items`.{0,80}lift condition",
+            r".{0,80}never under `## Action items`.{0,80}lift condition",
+        )
+        self.assertRegex(classify, r"(?i)never\s+suppress the owner's own close signals")
+        self.assertRegex(
+            classify,
+            r"(?is)Recover deferred FYI items when a rule lifts.{0,600}`↳ thread:`.{0,200}"
+            r"classify it normally.{0,80}Deduplicate by locator",
         )
 
     def test_notion_completeness_check_covers_partition_and_watch_list(self):

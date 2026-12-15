@@ -150,15 +150,24 @@ def parse_set_values(items: list[str] | None) -> dict[str, str]:
     return out
 
 
+def _is_frontmatter_delimiter(line: str) -> bool:
+    """A frontmatter delimiter is `---` at column zero; an indented one is scalar content."""
+    return line.rstrip("\r\n").rstrip(" \t") == "---"
+
+
+def _frontmatter_end(lines: list[str]) -> int | None:
+    if not lines or not _is_frontmatter_delimiter(lines[0]):
+        return None
+    return next(
+        (index for index in range(1, len(lines)) if _is_frontmatter_delimiter(lines[index])),
+        None,
+    )
+
+
 def _stream_block(text: str) -> tuple[list[str], int, int] | None:
     """Return lines plus the [start, end) bounds of frontmatter `streams:` rows."""
     lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        return None
-    frontmatter_end = next(
-        (index for index in range(1, len(lines)) if lines[index].strip() == "---"),
-        None,
-    )
+    frontmatter_end = _frontmatter_end(lines)
     if frontmatter_end is None:
         return None
     streams_indexes = [
@@ -374,15 +383,6 @@ def migrate_sources_config_text(current: str, staged: str) -> tuple[str, list[st
     return "".join(lines), added
 
 
-def _frontmatter_end(lines: list[str]) -> int | None:
-    if not lines or lines[0].strip() != "---":
-        return None
-    return next(
-        (index for index in range(1, len(lines)) if lines[index].strip() == "---"),
-        None,
-    )
-
-
 def migrate_sources_config_lists(current: str, staged: str) -> tuple[str, list[str]]:
     """Append newly supported top-level capture lists, empty, to the frontmatter.
 
@@ -404,9 +404,8 @@ def migrate_sources_config_lists(current: str, staged: str) -> tuple[str, list[s
     rows: list[str] = []
     added: list[str] = []
     for name in SOURCES_CONFIG_ADDED_LISTS:
-        key = re.compile(rf"^{re.escape(name)}\s*:")
-        if any(key.match(lines[index]) for index in range(1, end)):
-            continue
+        if any(name in lines[index] for index in range(1, end)):
+            continue  # Present in any form (quoted, commented): never risk a duplicate key.
         empty = re.compile(rf"^{re.escape(name)}:\s*\[\]\s*$")
         if not any(empty.match(staged_lines[index]) for index in range(1, staged_end)):
             continue

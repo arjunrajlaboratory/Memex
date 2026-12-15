@@ -273,8 +273,9 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    >
    > **Required completeness step.** Treat the search only as a way to enumerate *conversation IDs*.
    > Then, for **every distinct channel/DM ID it surfaced**, call `slack_read_channel` with explicit
-   > epoch `oldest`/`latest` bounds. `slack_read_channel` is exhaustive within its bounds; search is
-   > not. If a conversation's only activity fell on a date the buggy operator excluded, *no* amount
+   > epoch `oldest`/`latest` bounds, and follow `next_cursor` until it is absent (one call returns
+   > at most 100 messages). Paginated this way, `slack_read_channel` is exhaustive within its
+   > bounds; search is not. If a conversation's only activity fell on a date the buggy operator excluded, *no* amount
    > of re-running the search will reveal it.
    >
    > **Non-negotiable:** never write "no DMs from anyone besides X", "→ quiet", or any other
@@ -284,7 +285,7 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    - **Always read the `slack_always_read` conversations.** Search can miss a conversation
      entirely, so it cannot reveal which DMs it never surfaced. For every conversation id in
      `slack_always_read` (Step 0), call `slack_read_channel` with the same epoch `oldest`/`latest`
-     window bounds whether or not search returned it, and merge the result with the searched
+     window bounds whether or not search returned it, following `next_cursor` until it is absent, and merge the result with the searched
      conversations by conversation id before classifying. If a listed conversation cannot be read,
      record it and its window as a `coverage gap`.
    - **Propose, never edit, the list.** When this run finds an active 1:1 or small-group DM with a
@@ -417,8 +418,9 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
      `last_edited_date_range` filter takes whole (UTC) dates, so a busy day cannot be paged or
      split into hours. One bulk edit pass (an AI, MCP, or automation run over a database) can fill
      all 50 results with rows of one data source and crowd out every other page edited that day.
-     A day slice counts as **capped** when it returns the cap (50, or the connector's documented
-     maximum) or reports more results than it returned. Partition each capped day slice, in this
+     Pass `page_size` at its maximum (50) on every slice and partition query; a smaller default
+     would hide the cap. A day slice counts as **capped** when it returns `page_size` results or
+     reports more results than it returned. Partition each capped day slice, in this
      order, stopping at the first level that leaves no part capped:
      1. **By teamspace.** Call `notion-get-teams`, then rerun the day slice once per
         `teamspace_id`. A teamspace slice under the cap is complete for that teamspace. Pages
@@ -436,16 +438,22 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
      3. **By editor set.** Rerun the still-capped slice with `edited_by_user_ids` set to the
         workspace members from `notion-get-users` other than the bulk authors found at level 2,
         always including the owner. While a response is still capped, halve the editor list and
-        query both halves.
+        query both halves. A single editor whose query is still capped cannot be split further:
+        stop there and record that editor, teamspace, and date as a `coverage gap`. Then query the
+        excluded bulk authors on their own (`edited_by_user_ids` set to them), split the same way:
+        level 2 enumerated only their dominant data sources, so their edits anywhere else are
+        covered only by this query. Every part still capped here is in the residual gap, even when
+        all the other parts came back under the cap.
 
      Record in `## Coverage` (`scanned:`) which level made each day slice complete. Whatever is
      still capped after level 3 is the residual `coverage gap`, named by teamspace, date, and
-     editor set (for example, the bulk authors' edits outside the enumerated data sources).
+     editor set (for example, a single editor's capped day, or the bulk authors' edits outside
+     the enumerated data sources).
    - **Always enumerate declared bulk sources.** For every data source in `notion_bulk_sources`
      (Step 0), call `notion-get-version-changes` over each day slice of the window whether or not
-     search was capped, bisecting when a response is too large. Also call it once more with
-     `authors` set to the owner's Notion `user://` URL: that returns the owner's own edits with
-     exact timestamps, the strongest close signals, and stays small on a bulk day. Count bulk rows
+     search was capped, bisecting when a response is too large. For each bulk source and day
+     slice, also call it with `authors` set to `["user://<owner's Notion user id>"]`: that
+     returns the owner's own edits with exact timestamps, the strongest close signals, and stays small on a bulk day. Count bulk rows
      as noise by author and edit source in `## Filtered as noise` (for example, "212 rows edited
      by X via MCP"). Raise an action item from a bulk row only when the row names the owner with an
      explicit ask, or when the owner is its author and the edit fulfills a captured request. For
@@ -455,10 +463,11 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
      not change its parent page's `last_edited_time`, so page search alone cannot prove comment
      coverage. If the connector exposes a read-only, workspace-wide comment/activity listing,
      enumerate and paginate it over the same bounded slices and add every referenced page id to
-     the global map. Otherwise read the **comment watch list** on every run: call
-     `notion-get-comments` (resolved threads included) on every page id in the `↳ thread:` fields
-     of the `notion.md` digests from the last 14 days, on every page in `notion_watch_pages`, and
-     on every page fetched this run, and add each to the global map. Then write `notion.md` as
+     the global map. Otherwise add the **comment watch list** to the global map on every run:
+     every page id in the `↳ thread:` fields of the `notion.md` digests from the last 14 days,
+     every page in `notion_watch_pages`, and (already there) every page fetched this run. The
+     next bullet reads comments once per unique page in the map, so a watched page's comments
+     are read whether or not it was edited, and never twice. Then write `notion.md` as
      partial and record this explicit `coverage gap`: comment-only activity on pages neither on
      the watch list nor returned by the last-edited search was undiscoverable for the full window.
      Preserve positive page/comment hits, but never use this partial scope as negative evidence.
@@ -514,14 +523,23 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
      correspondent, `create-task` for a concrete new action).
    - **Noise** — everything else. Count it; one line in `## Filtered as noise`.
 
-   **Standing FYI rules come first.** Before classifying an item as an action item, check it
-   against the standing FYI rules from `_config/overrides.md` `## Comms capture` (Step 0). A
-   typical rule: a teammate said they are adding pages that ask the owner for information, that
-   no action is needed yet, and that they are flagging it in case the owner's agents pick it up.
-   An item that matches a rule goes under `## Threads worth routing`, tagged
-   `[standing FYI: <rule>]`, never under `## Action items`, until the rule's lift condition is
-   met. Once the lift condition is met (by date or by a later message the run actually read),
-   classify the item normally. Without these rules, every one of those pages would become a task.
+   **Standing FYI rules come first.** Before classifying an incoming request (an item that would
+   open a loop) as an action item, check it against the standing FYI rules from
+   `_config/overrides.md` `## Comms capture` (Step 0). A typical rule: a teammate said they are
+   adding pages that ask the owner for information, that no action is needed yet, and that they
+   are flagging it in case the owner's agents pick it up. An item that matches a rule goes under
+   `## Threads worth routing`, tagged `[standing FYI: <rule>]`, with a `↳ thread:` source
+   locator line, never under `## Action items`, until the rule's lift condition is met. The rules
+   never suppress the owner's own close signals. Without these rules, every one of those pages
+   would become a task.
+
+   **Recover deferred FYI items when a rule lifts.** A deferred request may see no new activity
+   after its rule lifts, so the scan window alone would never revisit it. On every run, collect
+   the `[standing FYI: …]` entries from the same source's digests of the last 14 days. For each
+   whose rule has lifted (by date, or by a later message this run actually read), or whose rule
+   is no longer in `## Comms capture`, re-read its source through the `↳ thread:` locator,
+   apply the communication-loop invariant through read time, and classify it normally in this
+   run's digest. Deduplicate by locator so one request never yields two action items.
 
 8. **Write the per-source files (idempotent).** First, run the **completeness self-check for every
    enabled source or stream**. Retry a recoverable gap before writing; if auth, rate limits, tool
