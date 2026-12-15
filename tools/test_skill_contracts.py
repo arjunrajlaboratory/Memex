@@ -64,6 +64,15 @@ class TestCaptureCommsCoverageContract(unittest.TestCase):
         self.assertRegex(mail_step, r"(?i)paginate|pagination|cursor")
         self.assertRegex(mail_step, r"(?i)first page.*(?:not|never).*complete|never.*first page")
 
+    def test_mail_slices_use_exact_epoch_bounds(self):
+        mail_step = numbered_step(self.skill, 3)
+        self.assertRegex(mail_step, r"(?is)epoch seconds.{0,60}`after:<epoch> before:<epoch>`")
+        self.assertRegex(mail_step, r"(?is)date operators.{0,80}UTC days")
+
+    def test_slack_search_keeps_conversation_ids(self):
+        slack_step = numbered_step(self.skill, 4)
+        self.assertRegex(slack_step, r"(?is)response_format: detailed.{0,200}conversation id")
+
     def test_mail_threads_are_deduplicated_across_the_whole_scan(self):
         mail_step = numbered_step(self.skill, 3)
         self.assertRegex(

@@ -61,7 +61,7 @@ Order of operations:
 | Everywhere incl. archive/sent | add `in:anywhere` (default search includes archive+sent; use `-in:sent` / `-in:archive` to exclude) |
 | Exact phrase | `"clinical trial matching"` |
 | Subject | `subject:(EHR extraction)` |
-| Time | `newer_than:14d`, `older_than:1y`, `after:2026/05/20`, `before:2026/05/30` |
+| Time | `newer_than:14d`, `older_than:1y`, `after:2026/05/20`, `before:2026/05/30`; for an exact local-time window use epoch seconds, `after:1797224400 before:1797310800` (date operators were observed to cut on UTC days, so a local evening can fall into the next date) |
 | Attachments | `has:attachment`, `filename:pdf` |
 | Status | `is:unread`, `is:starred`, `is:important` |
 | Restrict to inbox | `in:inbox` |

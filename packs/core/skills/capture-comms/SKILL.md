@@ -192,9 +192,13 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
      loop-closing gold. What did *I* send?
    - **Enumerate the full window, not just the newest page.** When the window exceeds 2 days,
      split each received and sent search into bounded, non-overlapping **calendar-day slices** in
-     the vault timezone. Use the provider's explicit start/end parameters where available. For
-     Gmail date operators, widen the query boundaries enough to absorb their date semantics, then
-     discard messages outside the exact slice by timestamp. Within every slice — and for shorter
+     the vault timezone. Use the provider's explicit start/end parameters where available. **For
+     Gmail, bound every slice with epoch seconds** (`after:<epoch> before:<epoch>`), which are
+     exact. Gmail's `after:YYYY/MM/DD` / `before:YYYY/MM/DD` date operators were observed to
+     evaluate UTC days, not vault-local days: a Dec 14 slice in EST built from dates silently
+     dropped a thread sent at 20:13 EST, because it was already Dec 15 in UTC. If only date
+     operators are available, widen the query by a day on each side. Either way, discard messages
+     outside the exact slice by timestamp. Within every slice — and for shorter
      windows too — follow `nextPageToken`, `cursor`, or the provider's equivalent until it is
      absent. Search results may be newest-first and capped: **never treat the first page as
      complete coverage**. After pagination, build one global `threadId` map across all calendar-day slices and query variants
@@ -263,7 +267,9 @@ Notion comments/mentions, and Jira assignments/mentions more often *open* loops.
    >    On the corrective re-sweep, **17 of 20 results were a single DM debugging session** — every
    >    other conversation was evicted. Short, high-value messages ("this should be fixed now!") are
    >    exactly what gets pushed out. **Always paginate via `cursor` until exhausted**, and pass
-   >    `include_context: false` so context blocks don't eat the budget.
+   >    `include_context: false` so context blocks don't eat the budget. Keep
+   >    `response_format: detailed`: the concise format names a DM only by its participants and
+   >    omits the conversation id that the completeness step below needs.
    >
    > **Required completeness step.** Treat the search only as a way to enumerate *conversation IDs*.
    > Then, for **every distinct channel/DM ID it surfaced**, call `slack_read_channel` with explicit
